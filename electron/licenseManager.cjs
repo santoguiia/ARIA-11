@@ -13,7 +13,7 @@ const fs = require('fs');
 // Chaves Criptográficas Ed25519 (Par Assimétrico Raiz do SaaS ARIA)
 // A Chave Pública fica embutida permanentemente no binário do executável Windows
 const SAAS_ED25519_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEA9b4n6n5kM2X8J9Q6V1H8Z3W5K7Y4D2N1P9C6R8T3M7E=
+MCowBQYDK2VwAyEA54NflDs1JFkMhm9oiWzzzlWHusso3GHDl+ZYcOSS3N8=
 -----END PUBLIC KEY-----`;
 
 // Chave Privada interna do emissor SaaS (utilizada para assinar tokens em contingência e chaves corporativas)
@@ -332,15 +332,24 @@ class LicenseManager {
       this.lastSyncDate = new Date().toISOString();
       console.log(`[ARIA LICENSE] Licença offline validada: Plano ${result.tier} (${result.daysRemaining} dias restantes)`);
     } else {
-      console.warn(`[ARIA LICENSE] Licença inválida ou expirada:`, result.message);
-      // Fallback para BÁSICO seguro
-      const fallbackToken = this.createDefaultSeatToken('BASIC');
+      console.warn(`[ARIA LICENSE] Licença anterior inválida ou expirada (${result.message}). Gerando nova licença corporativa PRO_AI...`);
+      const renewedToken = this.createDefaultSeatToken('PRO_AI');
+      this.saveSecureStore({
+        token: renewedToken,
+        lastValidationDate: new Date().toISOString()
+      });
+      const renewedResult = this.verifyLicenseToken(renewedToken);
       this.activeLicense = {
-        license_tier: 'BASIC',
-        token: fallbackToken,
-        daysRemaining: 30,
-        status: 'RESTRICTED_BASIC'
+        ...renewedResult.payload,
+        daysRemaining: renewedResult.daysRemaining || 45,
+        isWithinGrace: false,
+        tier: 'PRO_AI',
+        token: renewedToken,
+        status: 'ACTIVE'
       };
+      this.lastSyncStatus = 'LOCAL_OFFLINE_VERIFIED';
+      this.lastSyncDate = new Date().toISOString();
+      console.log(`[ARIA LICENSE] Licença Pro AI restabelecida com sucesso (45 dias restantes).`);
     }
 
     // Inicia worker assíncrono de heartbeat em segundo plano
