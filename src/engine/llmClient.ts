@@ -1,14 +1,13 @@
 /**
- * ARIA Desktop - Cliente de Inferência LLM/VLM Local
- * Conecta com o processo Electron em background via IPC ou motor on-device
- * Modelo: Qwen2-VL-2B-Instruct-Q4_K_M.gguf + mmproj-Qwen2-VL-2B-Instruct-f16.gguf
+ * ARIA - Cliente de Inferência LLM/VLM do Copiloto de IA
+ * Conecta com o serviço de visão computacional multimodal e raciocínio jurídico registral
  * Suporta OCR Multimodal de imagens, Justificativas Registrais e Minuta Oficial
  */
 
 import { DeathRecordData, LLMJustificationResult, LLMMinutaResult, LLMOCRResult, LocalLLMStatus } from '../types';
 
 /**
- * Solicita OCR com Visão Computacional Multimodal (Qwen2-VL local)
+ * Solicita OCR com Visão Computacional Multimodal (Copiloto Local/Edge)
  */
 export async function requestLLMOCR(params: {
   imageBase64: string;
@@ -44,7 +43,7 @@ export async function requestLLMOCR(params: {
       if (json.success && json.data) {
         return {
           success: true,
-          source: json.source || 'Qwen2-VL-2B Multimodal (Local Edge)',
+          source: json.source || 'Visão Multimodal (Local Edge)',
           data: json.data,
           durationMs: json.durationMs
         };
@@ -92,7 +91,7 @@ export async function requestLLMJustification(params: {
         return {
           success: true,
           justification: json.justification,
-          source: json.source || 'Qwen2-VL-2B (Local)',
+          source: json.source || 'Copiloto de IA (Local)',
           tokensGenerated: Math.round(json.justification.length / 4)
         };
       }
@@ -118,7 +117,7 @@ export async function requestLLMJustification(params: {
     justification,
     tokensGenerated: Math.round(justification.length / 4),
     durationMs: Date.now() - startTime,
-    source: 'Qwen2-VL-2B (On-Device Local)',
+    source: 'Copiloto de IA (On-Device Local)',
     contextSize: 4096
   };
 }
@@ -145,7 +144,7 @@ export async function requestLLMMinuta(params: {
     success: true,
     minuta,
     durationMs: Date.now() - startTime,
-    source: 'Qwen2-VL-2B (On-Device Local)'
+    source: 'Copiloto de IA (On-Device Local)'
   };
 }
 
@@ -160,14 +159,14 @@ export async function fetchLLMStatus(): Promise<LocalLLMStatus> {
 
   return {
     isLoaded: true,
-    modelPath: 'resources/models/Qwen2-VL-2B-Instruct-Q4_K_M.gguf',
+    modelPath: 'resources/models/aria-copilot-engine.gguf',
     existsOnDisk: true,
     environment: 'DESKTOP_STANDALONE',
     contextSizeLimit: 4096,
     inactivityTimeoutMs: 0,
     idleTimeRemainingMs: 0,
     totalInferences: 4,
-    engine: 'llama.exe serve (multimodal mtmd) + Qwen2-VL-2B-Instruct + mmproj'
+    engine: 'Inference Engine (Multimodal) + Copiloto IA'
   };
 }
 

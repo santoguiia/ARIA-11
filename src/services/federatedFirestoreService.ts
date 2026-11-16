@@ -439,8 +439,11 @@ export function mapCitizenToDeathRecordData(
     nomeConjuge: (spouse || base.nomeConjuge).toUpperCase(),
     dataCasamento: citizen.dataCasamento || base.dataCasamento || '',
     
-    // Dados de óbito se presentes na base federada
-    numeroDO: citizen.registroTermo || citizen.matriculaObito || base.numeroDO,
+    // Dados de registro civil prévio na CRC Nacional
+    statusRegistro: citizen.statusRegistro || citizen.statusSirc || ((citizen.matriculaObito || citizen.registroTermo) ? 'OBITO_JA_REGISTRADO' : undefined),
+    matricula: citizen.matriculaObito || citizen.matricula || base.matricula,
+    registroTermo: citizen.registroTermo || citizen.cartorio?.registroTermo || base.registroTermo,
+    numeroDO: (citizen.rawJson?.documento?.tipo?.includes('Declaracao') ? (citizen.registroTermo || base.numeroDO) : base.numeroDO),
     dataObito: citizen.dataObito || base.dataObito,
     horaObito: citizen.horaObito || base.horaObito,
     localObito: citizen.ocorrencia?.estabelecimento || citizen.localObito || base.localObito,
@@ -470,7 +473,6 @@ export function mapCitizenToDeathRecordData(
     nomeDeclarante: citizen.declaracoes?.declarante ? citizen.declaracoes.declarante.toUpperCase() : base.nomeDeclarante,
 
     // Metadados da Certidão Oficial e Cartório Emissor da Base Federada
-    matricula: citizen.matriculaObito || base.matricula,
     cnsCartorio: citizen.cnsCartorio || base.cnsCartorio,
     cartorioNome: citizen.cartorio?.nome || base.cartorioNome,
     cartorioEndereco: citizen.cartorio ? `${citizen.cartorio.nome} • ${citizen.cartorio.municipio} - ${citizen.cartorio.uf} • Termo ${citizen.cartorio.registroTermo}` : (citizen.emissao?.enderecoCartorio || base.cartorioEndereco),
@@ -485,7 +487,6 @@ export function mapCitizenToDeathRecordData(
     naturalidadeMunicipio: citizen.naturalidade?.municipio || base.naturalidadeMunicipio,
     naturalidadeUf: citizen.naturalidade?.uf || base.naturalidadeUf,
     ocupacao: citizen.ocupacao || base.ocupacao,
-    registroTermo: citizen.registroTermo || base.registroTermo,
     enderecoResidencia: citizen.residencia ? `${citizen.residencia.logradouro}, ${citizen.residencia.numero} - ${citizen.residencia.bairro}, ${citizen.residencia.municipio}/${citizen.residencia.uf} (CEP ${citizen.residencia.cep})` : base.enderecoResidencia,
     tipoObito: citizen.tipoObito || base.tipoObito
   };

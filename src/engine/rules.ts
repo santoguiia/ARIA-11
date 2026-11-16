@@ -13,6 +13,48 @@ import { validateCPF, normalizeName, nameSimilarity, parseDate, calculateAge, va
 
 export const QUALITY_GATE_RULES: QualityGateRule[] = [
   // -------------------------------------------------------------
+  // GRUPO: UNICIDADE REGISTRAL & IDENTIFICAÇÃO (LEI 6.015/73, ARTS. 77 E 78)
+  // -------------------------------------------------------------
+  {
+    id: 'QG-UNI-001',
+    title: 'Unicidade do Assento de Óbito na Base Central (CRC Nacional)',
+    category: 'JURISDICAO',
+    severity: 'BLOQUEIO_IMPEDIENTE',
+    legalReference: 'Lei nº 6.015/1973, Arts. 77 e 78 c/c Provimento CNJ nº 149/2023, Art. 520',
+    description: 'Impede a duplicidade registral de assento de óbito caso já exista termo ou matrícula prévia lavrada para a pessoa natural ou mesmo evento na CRC Nacional.',
+    evaluate: (decl, ocr, ocrConf, fed) => {
+      const hasPriorSeat = Boolean(
+        fed.statusRegistro === 'OBITO_JA_REGISTRADO' ||
+        (fed.matricula && fed.matricula.trim().length > 5) ||
+        (fed.registroTermo && fed.registroTermo.trim().length > 5)
+      );
+
+      if (hasPriorSeat) {
+        const termoMatricula = fed.matricula || fed.registroTermo || 'Termo Registrado';
+        const cartorio = fed.cartorioNome || 'Cartório de Origem Federado';
+        return {
+          passed: false,
+          message: `Bloqueio impeditivo de unicidade: Já consta assento de óbito lavrado para '${decl.nomeFalecido}' na Base Centralizada do RCPN (CRC Nacional) sob Matrícula/Termo ${termoMatricula} (${cartorio}). A Lei nº 6.015/1973 veda a duplicidade de registro de óbito sem ordem judicial expressa de retificação ou anulação.`,
+          sourcesCompared: [
+            { sourceName: 'Declaração Preliminar', field: 'Nome Falecido', value: decl.nomeFalecido },
+            { sourceName: 'Base Federada (CRC Nacional)', field: 'Matrícula / Termo', value: termoMatricula },
+            { sourceName: 'Base Federada (CRC Nacional)', field: 'Status do Registro', value: fed.statusRegistro || 'OBITO_JA_REGISTRADO' }
+          ],
+          diffSummary: `Duplicidade vedada: Óbito já lavrado sob termo ${termoMatricula}.`
+        };
+      }
+
+      return {
+        passed: true,
+        message: 'Unicidade de assento confirmada. Nenhum registro prévio de óbito localizado na CRC Nacional.',
+        sourcesCompared: [
+          { sourceName: 'CRC Nacional', field: 'Status de Assento', value: 'Inexistente / Apto para lavratura originária' }
+        ]
+      };
+    }
+  },
+
+  // -------------------------------------------------------------
   // GRUPO: IDENTIFICAÇÃO & CPF
   // -------------------------------------------------------------
   {
@@ -538,32 +580,34 @@ export const QUALITY_GATE_RULES: QualityGateRule[] = [
   },
 
   // -------------------------------------------------------------
-  // GRUPO: MÉDICO-LEGAL & CAUSA MORTIS
+  // GRUPO: MÉDICO-LEGAL & CAUSA MORTIS (LEI 6.015/73, ARTS. 77 E 80)
   // -------------------------------------------------------------
   {
     id: 'QG-MED-001',
-    title: 'Habilitação e Identificação do Médico Atestante (CRM / CFM)',
+    title: 'Habilitação do Médico Atestante ou Declaração Supletiva (Art. 77)',
     category: 'MEDICO_LEGAL',
-    severity: 'BLOQUEIO_IMPEDIENTE',
-    legalReference: 'Lei nº 6.015/1973, Art. 77 e Resolução CFM nº 2.384/2024',
-    description: 'Nenhum assento de óbito será lavrado sem que conste o atestado médico com o respectivo número de inscrição no Conselho Regional de Medicina.',
+    severity: 'ALERTA_OBRIGATORIO',
+    legalReference: 'Lei nº 6.015/1973, Art. 77, caput e Resolução CFM nº 2.384/2024',
+    description: 'Verifica a habilitação do médico (CRM/CFM). Onde não houver médico no lugar, o Art. 77 da Lei 6.015/73 admite a lavratura com base na declaração de duas pessoas qualificadas que tenham presenciado ou verificado a morte, mediante justificativa motivada.',
     evaluate: (decl) => {
-      if (!decl.crmMedico || !validateCRM(decl.crmMedico)) {
+      const hasValidCRM = decl.crmMedico && validateCRM(decl.crmMedico);
+
+      if (!hasValidCRM) {
         return {
           passed: false,
-          message: `CRM do médico atestante '${decl.crmMedico || 'NÃO INFORMADO'}' inválido. Obrigatória anotação de CRM válido com 4 a 7 dígitos.`,
+          message: `CRM do médico atestante '${decl.crmMedico || 'NÃO INFORMADO'}' não localizado ou em formato irregular. A Lei nº 6.015/1973 (Art. 77, caput) estabelece que o assento será lavrado em vista do atestado médico ou, em caso de ausência de médico na localidade, de duas pessoas qualificadas que tenham presenciado ou verificado a morte. Exige justificativa formal do escrevente no sistema.`,
           sourcesCompared: [
             { sourceName: 'Declaração Preliminar', field: 'CRM Médico', value: decl.crmMedico || '(Vazio)' },
             { sourceName: 'Declaração Preliminar', field: 'Nome Médico', value: decl.nomeMedico || '(Vazio)' }
           ],
-          diffSummary: 'Atestado médico sem identificação válida do CRM.'
+          diffSummary: 'CRM médico não identificado. Aplicável ressalva legal do Art. 77 (2 testemunhas qualificadas na ausência de médico).'
         };
       }
 
       if (!decl.causaMortis || decl.causaMortis.trim().length < 3) {
         return {
           passed: false,
-          message: 'Causa mortis não descrita ou insuficiente para qualificação do assento.',
+          message: 'Causa mortis não descrita ou insuficiente para qualificação jurídica do assento.',
           sourcesCompared: [
             { sourceName: 'Declaração', field: 'Causa Mortis', value: decl.causaMortis || '(Vazio)' }
           ],
@@ -573,7 +617,7 @@ export const QUALITY_GATE_RULES: QualityGateRule[] = [
 
       return {
         passed: true,
-        message: 'Atestação médica conforme requisitos da Lei 6.015/73.',
+        message: 'Atestação médica conforme requisitos da Lei 6.015/73 e CFM.',
         sourcesCompared: [
           { sourceName: 'Declaração', field: 'CRM', value: decl.crmMedico },
           { sourceName: 'Declaração', field: 'Médico', value: decl.nomeMedico }
@@ -583,11 +627,11 @@ export const QUALITY_GATE_RULES: QualityGateRule[] = [
   },
   {
     id: 'QG-CEM-001',
-    title: 'Indicação de Sepultamento ou Cremação e Cemitério',
+    title: 'Indicação de Sepultamento ou Cremação e Cemitério (Art. 77, § 2º)',
     category: 'MEDICO_LEGAL',
     severity: 'BLOQUEIO_IMPEDIENTE',
-    legalReference: 'Lei nº 6.015/1973, Art. 80, 4º e Art. 77, § 2º (Lugar do sepultamento)',
-    description: 'O assento de óbito deve conter obrigatoriamente a declaração expressa do lugar onde o cadáver foi sepultado ou cremado.',
+    legalReference: 'Lei nº 6.015/1973, Art. 77, § 2º e Art. 80, 4º',
+    description: 'O assento deve conter o lugar do sepultamento ou cremação. Em caso de cremação, o Art. 77, § 2º exige atestado firmado por 2 médicos ou por médico legista, e autorização judicial se morte violenta.',
     evaluate: (decl) => {
       if (!decl.cemiterio || decl.cemiterio.trim().length < 3) {
         return {
@@ -599,12 +643,65 @@ export const QUALITY_GATE_RULES: QualityGateRule[] = [
           diffSummary: 'Ausência do local de sepultamento/cremação.'
         };
       }
+
+      // Validação específica para Cremação (Art. 77, § 2º da Lei 6.015/1973)
+      if (decl.sepultamentoCremacao === 'CREMACAO') {
+        const hasMedicalDualOrLegista = Boolean(
+          (decl.crmMedico && decl.crmMedico.includes('/')) ||
+          (decl.nomeMedico && (decl.nomeMedico.includes(';') || decl.nomeMedico.toLowerCase().includes('legista') || decl.nomeMedico.toLowerCase().includes('iml')))
+        );
+
+        if (!hasMedicalDualOrLegista) {
+          return {
+            passed: false,
+            message: `A destinação é CREMAÇÃO no ${decl.cemiterio}. A Lei nº 6.015/1973 (Art. 77, § 2º) exige expressamente que a cremação somente será feita se o atestado de óbito houver sido firmado por 2 médicos ou por 1 médico legista (além de autorização judicial em caso de morte violenta). Verifique a anotação dos 2 profissionais atestantes.`,
+            sourcesCompared: [
+              { sourceName: 'Declaração Preliminar', field: 'Destinação', value: 'CREMAÇÃO' },
+              { sourceName: 'Declaração Preliminar', field: 'Médico Atestante', value: decl.nomeMedico || 'Não qualificado como duplo/legista' }
+            ],
+            diffSummary: 'Cremação requer 2 médicos ou 1 médico legista (Art. 77, § 2º).'
+          };
+        }
+      }
+
       return {
         passed: true,
-        message: `Destinação do cadáver definida: ${decl.sepultamentoCremacao} no ${decl.cemiterio}.`,
+        message: `Destinação do cadáver definida: ${decl.sepultamentoCremacao} no ${decl.cemiterio} em conformidade com o Art. 77.`,
         sourcesCompared: [
           { sourceName: 'Declaração', field: 'Cemitério', value: decl.cemiterio },
           { sourceName: 'Declaração', field: 'Destinação', value: decl.sepultamentoCremacao }
+        ]
+      };
+    }
+  },
+
+  // -------------------------------------------------------------
+  // GRUPO: DECLARANTE E EVIDÊNCIA COMPLEMENTAR (PROVIMENTO CNJ 149/2023)
+  // -------------------------------------------------------------
+  {
+    id: 'QG-BIO-001',
+    title: 'Qualificação do Declarante e Biometria Complementar',
+    category: 'IDENTIFICACAO',
+    severity: 'INFORMATIVO',
+    legalReference: 'Lei nº 6.015/1973, Art. 79 e Art. 81 c/c Provimento CNJ nº 149/2023, Art. 522',
+    description: 'Verifica a qualificação civil do declarante. A coleta biométrica atua como evidência complementar de fé pública, não constituindo impedimento legal à lavratura em caso de assinatura física/digital.',
+    evaluate: (decl) => {
+      if (!decl.nomeDeclarante || decl.nomeDeclarante.trim().length < 3) {
+        return {
+          passed: false,
+          message: 'Nome e qualificação do declarante não informados. O Art. 79 da Lei 6.015/73 estabelece a ordem legal dos obrigados a declarar o óbito.',
+          sourcesCompared: [
+            { sourceName: 'Declaração', field: 'Declarante', value: decl.nomeDeclarante || '(Vazio)' }
+          ],
+          diffSummary: 'Declarante não qualificado.'
+        };
+      }
+
+      return {
+        passed: true,
+        message: `Declarante '${decl.nomeDeclarante}' qualificado (${decl.qualificacaoDeclarante || 'grau informado'}). A biometria complementar reforça a trilha probatória do ato.`,
+        sourcesCompared: [
+          { sourceName: 'Declaração', field: 'Declarante', value: `${decl.nomeDeclarante} (${decl.qualificacaoDeclarante || 'Declarante'})` }
         ]
       };
     }

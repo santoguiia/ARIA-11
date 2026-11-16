@@ -222,7 +222,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'
     }`}>
       
-      {/* Top Bar with Institutional Context */}
+      {/* Top Bar with Academic & Institutional Research Context */}
       <header className={`px-6 py-3 border-b flex items-center justify-between text-xs ${
         isDarkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white border-slate-200 shadow-xs'
       }`}>
@@ -232,13 +232,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
           <div>
             <div className="flex items-center space-x-2">
-              <span className="font-bold text-sm tracking-wide">ARIA Desktop</span>
-              <span className="text-[10px] bg-emerald-950 text-emerald-300 px-1.5 py-0.2 rounded border border-emerald-700 font-mono font-bold">
-                HOMOLOGAÇÃO PRODUÇÃO • PROV. CNJ 149
+              <span className="font-bold text-sm tracking-wide">ARIA Quality Gate</span>
+              <span className="text-[10px] bg-indigo-950 text-indigo-300 px-1.5 py-0.2 rounded border border-indigo-700 font-mono font-bold">
+                PoC Acadêmica Experimental • INE5448 / UFSC
               </span>
             </div>
             <p className="text-[11px] text-slate-400">
-              Quality Gate & Assistente de Pré-Lavratura de Assentos de Óbito
+              Conferência Automatizada e Assistente de Pré-Lavratura de Óbito (Lei nº 6.015/73)
             </p>
           </div>
         </div>
@@ -246,7 +246,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-2 text-[11px] text-slate-400">
             <Building2 className="w-3.5 h-3.5 text-slate-400" />
-            <span>CNS: <strong>118492</strong> • 1º Ofício de RCPN da Capital / SC</span>
+            <span>Serventia Piloto: 1º Ofício de RCPN da Capital • CNS 118492</span>
           </div>
         </div>
       </header>
@@ -257,7 +257,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
         }`}>
           
-          {/* Official Emblem Banner */}
+          {/* Official Research Emblem Banner */}
           <div className={`px-6 pt-6 pb-4 text-center border-b ${
             isDarkMode ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50 border-slate-100'
           }`}>
@@ -267,16 +267,21 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
             </div>
             <h1 className="text-base font-bold uppercase tracking-wider">
-              Autenticação do Escrevente Autorizado
+              Autenticação do Escrevente Autorizado (IdRC)
             </h1>
             <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-              Ambiente de Produção Homologado: acesso restrito para instrução prévia de atos de óbito com fé pública (Lei nº 6.015/73 e Provimento CNJ nº 149/2023)
+              Acesso modelado segundo o <strong>IdRC</strong> (Sistema de Autenticação Eletrônica do Registro Civil - ON-RCPN / Arpen-Brasil) com Certificado Digital ICP-Brasil
             </p>
 
-            {/* Production Zero-State Indicator */}
-            <div className="mt-3 py-1.5 px-3 rounded-lg bg-emerald-950/40 border border-emerald-700/50 text-[11px] text-emerald-300 flex items-center justify-center space-x-2">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span>Operação Real: O sistema iniciará em <strong>Nova Lavratura Limpa</strong> sem dados residuais de teste.</span>
+            {/* Academic Notice on Simulated Subsystems */}
+            <div className="mt-3 py-2 px-3 rounded-lg bg-slate-950/70 border border-indigo-900/50 text-[11px] text-slate-300 text-left space-y-1">
+              <div className="flex items-center space-x-1.5 text-indigo-400 font-semibold">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Escopo Experimental da Prova de Conceito:</span>
+              </div>
+              <p className="text-[10px] text-slate-400 leading-normal">
+                Para fins de demonstração acadêmica e reprodutibilidade científica (INE5448/UFSC), a autenticação IdRC, a consulta à base federada (CRC Nacional) e a comunicação mTLS operam sobre mocks/serviço canônico auditável.
+              </p>
             </div>
 
             {/* Auth Method Tabs: Consolidado em 2 opções conformes ao Provimento CNJ nº 149/2023 */}
@@ -340,7 +345,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
             )}
 
-            {/* TAB 1: CERTIFICADO ICP-BRASIL (A1, A3 Token ou Nuvem e-Notariado) */}
+            {/* TAB 1: CERTIFICADO ICP-BRASIL (IdRC - A1, A3 Token ou Nuvem Segura) */}
             {authMethod === 'CERTIFICADO' && (
               <form onSubmit={handleSubmitCertificate} className="space-y-4">
                 <div>
@@ -586,12 +591,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </div>
       </main>
 
-      {/* Institutional Legal Footer */}
+      {/* Academic Project Research Footer */}
       <footer className={`py-2 px-6 border-t text-center text-[11px] text-slate-400 select-none ${
         isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
       }`}>
         <span>
-          República Federativa do Brasil • Poder Judiciário • Corregedoria Nacional de Justiça
+          ARIA Legal Quality Gate • PoC de Pesquisa Acadêmica INE5448 (UFSC) • Registro Civil das Pessoas Naturais (Lei nº 6.015/1973)
         </span>
       </footer>
 

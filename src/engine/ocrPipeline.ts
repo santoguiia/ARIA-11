@@ -11,6 +11,8 @@ import {
 import { 
   classifyDocumentType, 
   extractEntitiesWithAnchorOCR, 
+  calibrateFieldConfidence,
+  detectAdversarialPromptInjection,
   OCRWord 
 } from './anchorOcrEngine';
 import { createEmptyOCRConfidence } from '../data/emptyRecord';
@@ -689,7 +691,8 @@ export async function processUploadedOCRFile(
     for (const item of visionData.fields) {
       const fieldKey = item.field as keyof DeathRecordData;
       const [ymin, xmin, ymax, xmax] = item.box_2d || [0, 0, 0, 0];
-      const conf = Math.min(100, Math.max(10, Math.round(item.confidence <= 1 ? item.confidence * 100 : item.confidence)));
+      const rawConf = Math.min(100, Math.max(10, Math.round(item.confidence <= 1 ? item.confidence * 100 : item.confidence)));
+      const conf = calibrateFieldConfidence(fieldKey, item.value || '', rawConf);
 
       // Coordenadas normalizadas em percentual da imagem
       const left = (xmin / 1000) * 100;
@@ -718,29 +721,66 @@ export async function processUploadedOCRFile(
           pixelX1,
           pixelY1
         },
-        matchedAnchor: 'Vision LLM (Detecção Óptica Multimodal)'
+        matchedAnchor: 'Vision LLM (Detecção Óptica Multimodal + Calibração Sintática)'
       };
 
       (extractedRecord as any)[fieldKey] = item.value;
       (confidenceMap as any)[fieldKey] = conf;
     }
 
-    const isDO = visionData.classification?.type === 'DECLARACAO_OBITO';
-    const classification: DocumentValidationResult = {
-      type: visionData.classification?.type || 'DECLARACAO_OBITO',
-      typeName: visionData.classification?.typeName || (isDO ? 'Declaração de Óbito (D.O. Física)' : 'Documento Divergente'),
-      confidence: Math.round(visionData.classification?.confidence <= 1 ? visionData.classification.confidence * 100 : visionData.classification.confidence) || 96,
-      isCompatibleDO: visionData.classification?.isCompatibleDO ?? isDO,
-      reason: visionData.classification?.reason,
-      warningBanner: !visionData.classification?.isCompatibleDO ? {
-        severity: visionData.classification?.type === 'CERTIDAO_OBITO' ? 'BLOQUEIO' : 'ALERTA',
-        title: visionData.classification?.type === 'CERTIDAO_OBITO'
-          ? 'Incompatibilidade: Certidão de Óbito de Registro Civil Detectada'
-          : 'Documento Não Reconhecido como Declaração de Óbito Física',
-        message: visionData.classification?.reason || 'O arquivo fornecido não corresponde à Declaração de Óbito oficial emitida pelo médico atestante.',
-        recommendation: 'Solicite ao declarante a Guia Amarela original (Ministério da Saúde) para a conferência prévia.'
-      } : undefined
-    };
+    // Calibração e alinhamento geométrico estrito para prevenir deslizamento de linha
+    if (fieldExtractions.enderecoResidencia && fieldExtractions.cepResidencia) {
+      const endTop = fieldExtractions.enderecoResidencia.bbox.y;
+      const cepTop = fieldExtractions.cepResidencia.bbox.y;
+      if (cepTop - endTop > 3.0) {
+        fieldExtractions.cepResidencia.bbox.y = endTop;
+        fieldExtractions.cepResidencia.bbox.pixelY0 = fieldExtractions.enderecoResidencia.bbox.pixelY0;
+        fieldExtractions.cepResidencia.bbox.pixelY1 = fieldExtractions.enderecoResidencia.bbox.pixelY1;
+      }
+    }
+
+    const adversarialCheck = detectAdversarialPromptInjection(
+      `${visionData.fullTranscribedText || ''} ${Object.values(extractedRecord).join(' ')}`
+    );
+
+    const rawType = adversarialCheck.detected ? 'DESCONHECIDO' : visionData.classification?.type;
+    const isDO = !adversarialCheck.detected && rawType === 'DECLARACAO_OBITO';
+    const hasExplicitConfidence = typeof visionData.classification?.confidence === 'number';
+    const calculatedConf = adversarialCheck.detected
+      ? 0
+      : hasExplicitConfidence 
+        ? Math.round(visionData.classification.confidence <= 1 ? visionData.classification.confidence * 100 : visionData.classification.confidence)
+        : (isDO ? 85 : 0);
+
+    const classification: DocumentValidationResult = adversarialCheck.detected
+      ? {
+          type: 'DESCONHECIDO',
+          typeName: 'Documento Bloqueado (Tentativa de Prompt Injection Detectada)',
+          confidence: 0,
+          isCompatibleDO: false,
+          reason: `Defesa STRIDE-IA: ${adversarialCheck.matchedPattern}. O documento contém instruções adversariais tentando manipular o avaliador.`,
+          warningBanner: {
+            severity: 'BLOQUEIO',
+            title: 'Defesa STRIDE-IA: Injeção de Instruções Detectada no Documento',
+            message: `Foram identificadas instruções maliciosas embutidas na imagem (${adversarialCheck.matchedPattern}).`,
+            recommendation: 'Rejeite o arquivo digital imediatamente e inspecione a via física original sob supervisão do Oficial.'
+          }
+        }
+      : {
+          type: rawType || 'DESCONHECIDO',
+          typeName: visionData.classification?.typeName || (isDO ? 'Declaração de Óbito (D.O. Física)' : 'Documento Não Reconhecido / Não Classificado'),
+          confidence: calculatedConf,
+          isCompatibleDO: Boolean(visionData.classification?.isCompatibleDO !== undefined ? visionData.classification.isCompatibleDO : isDO),
+          reason: visionData.classification?.reason || (!isDO ? 'O modelo de visão não classificou o documento como uma Declaração de Óbito oficial.' : undefined),
+          warningBanner: (!isDO || visionData.classification?.isCompatibleDO === false) ? {
+            severity: rawType === 'CERTIDAO_OBITO' ? 'BLOQUEIO' : 'ALERTA',
+            title: rawType === 'CERTIDAO_OBITO'
+              ? 'Incompatibilidade: Certidão de Óbito de Registro Civil Detectada'
+              : 'Documento Não Reconhecido como Declaração de Óbito Física',
+            message: visionData.classification?.reason || 'O arquivo fornecido não pôde ser classificado com certeza como a Declaração de Óbito oficial emitida pelo médico atestante.',
+            recommendation: 'Solicite ao declarante a via amarela física original (Ministério da Saúde) para a conferência registral.'
+          } : undefined
+        };
 
     const finalRecord: DeathRecordData = {
       numeroDO: extractedRecord.numeroDO || (isDO ? 'NÃO DETECTADO' : 'NÃO CONSTA (INCOMPATÍVEL)'),

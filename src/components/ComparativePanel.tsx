@@ -349,32 +349,32 @@ export const ComparativePanel: React.FC<ComparativePanelProps> = ({
             <div className="min-w-0">
               <div className="flex items-center space-x-1.5">
                 <span className="text-white font-bold text-xs uppercase tracking-wide truncate">
-                  3. Base Federada Central
+                  3. Base Federada (CRC / RFB)
                 </span>
-                <span className="text-[9px] px-1 py-0.2 rounded font-mono bg-cyan-950 text-cyan-300 border border-cyan-800 font-semibold">
-                  ONLINE
+                <span className="text-[9px] px-1 py-0.2 rounded font-mono bg-cyan-950 text-cyan-300 border border-cyan-800 font-semibold" title="Base de consulta simulada em Firestore (Casos Canônicos da PoC)">
+                  SIMULADA
                 </span>
               </div>
 
               {federatedStatus === 'BUSCANDO' ? (
-                <p className="text-[10px] text-cyan-300 font-medium flex items-center space-x-1 animate-pulse">
-                  <span>Consultando Base Federada (Firestore)...</span>
+                <p className="text-[10px] text-cyan-300 font-medium flex items-center space-x-1">
+                  <span>Consultando Base CRC Nacional / RFB (Simulada)...</span>
                 </p>
               ) : federatedStatus === 'VERIFICADO_ONLINE' ? (
                 <p className="text-[10px] text-emerald-400 font-semibold flex items-center space-x-1">
-                  <span>Verificado (CRC/RFB Online via Firebase)</span>
+                  <span>Consulta: CRC/RFB • Destino Pós-Ato: SIRC/INSS</span>
                 </p>
               ) : federatedStatus === 'NAO_ENCONTRADO' ? (
                 <p className="text-[10px] text-amber-300 font-medium flex items-center space-x-1">
-                  <span>Registro Inexistente na Base Federada</span>
+                  <span>CPF/Termo não localizado na Base CRC Simulada</span>
                 </p>
               ) : federatedStatus === 'ERRO_REDE' ? (
                 <p className="text-[10px] text-rose-300 font-medium flex items-center space-x-1">
-                  <span>Falha na conexão mTLS/Firebase</span>
+                  <span>Contingência Local Ativa (Base CRC)</span>
                 </p>
               ) : (
-                <p className="text-[10px] text-cyan-300 font-normal truncate">
-                  CRC Nacional / Receita Federal / SIRC (Firestore)
+                <p className="text-[10px] text-cyan-300 font-normal truncate" title="CRC Nacional e RFB atuam como fontes de consulta prévia; SIRC/INSS recebem a comunicação pós-lavratura (Art. 80-A da Lei 6.015/73)">
+                  Consulta: CRC Nacional & RFB • Destino Pós-Ato: SIRC
                 </p>
               )}
             </div>

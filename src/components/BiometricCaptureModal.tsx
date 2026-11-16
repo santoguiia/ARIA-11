@@ -10,6 +10,7 @@ import {
   Check, 
   Copy, 
   AlertTriangle, 
+  AlertCircle,
   Sliders, 
   Sparkles, 
   CheckCircle2, 
@@ -953,7 +954,20 @@ export const BiometricCaptureModal: React.FC<BiometricCaptureModalProps> = ({
   };
 
   // Save & Attach to Lavratura
+  const [emulatorWarning, setEmulatorWarning] = useState<string | null>(null);
+
   const handleSaveAndAttach = () => {
+    const isVirtualEmulator = Boolean(
+      cameraSourceMode === 'VIRTUAL' || 
+      activeRecord?.cameraDeviceId === 'EMULADOR_AFIS_500DPI'
+    );
+
+    // Impede que o emulador de digital seja aceito como coleta válida
+    if (isVirtualEmulator && (captureType === 'POLEGAR_DIREITO' || captureType === 'POLEGAR_ESQUERDO')) {
+      setEmulatorWarning('O emulador de digital não é aceito como coleta biométrica válida segundo as diretrizes do Provimento CNJ nº 149/2023. Para lavratura oficial, utilize um sensor biométrico físico homologado, capture a assinatura do declarante via Pad Touch ou prossiga com a identificação documental presencial (Arts. 79 e 81 da Lei 6.015/73).');
+      return;
+    }
+
     const recordToAttach = activeRecord || (capturedImage && computedSha256 ? {
       id: `BIO-${Date.now()}`,
       type: captureType,
@@ -971,7 +985,7 @@ export const BiometricCaptureModal: React.FC<BiometricCaptureModalProps> = ({
       operadorMatricula: currentUser?.matricula || 'ESC-8419',
       operadorNome: currentUser?.nome || 'Guilherme Santos',
       cartorioCns: currentUser?.cns || '118492',
-      statusConformidade: 'AUTENTICADA'
+      statusConformidade: isVirtualEmulator ? 'EMULADOR_REJEITADO' : 'AUTENTICADA'
     } as BiometricRecord : null);
 
     if (!recordToAttach) return;
@@ -1522,6 +1536,17 @@ export const BiometricCaptureModal: React.FC<BiometricCaptureModalProps> = ({
                 <span className="text-emerald-400 font-semibold">Audit Ledger + Lavratura Firestore</span>
               </div>
             </div>
+
+            {/* Emulator Rejection Alert Banner */}
+            {emulatorWarning && (
+              <div className="p-3 bg-rose-950/70 border border-rose-600 rounded-lg text-rose-200 text-xs flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 mt-0.5 shrink-0" />
+                <div className="space-y-1">
+                  <div className="font-bold text-rose-300">Coleta Emulada Inválida:</div>
+                  <p className="text-[11px] leading-relaxed opacity-95">{emulatorWarning}</p>
+                </div>
+              </div>
+            )}
 
             {/* Final Action Button */}
             <div className="pt-2">

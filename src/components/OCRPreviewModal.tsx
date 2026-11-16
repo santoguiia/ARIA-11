@@ -18,7 +18,13 @@ import {
   Info,
   Compass,
   FileWarning,
-  Sparkles
+  Sparkles,
+  Crosshair,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Move
 } from 'lucide-react';
 import { 
   DeathRecordData, 
@@ -61,9 +67,83 @@ export const OCRPreviewModal: React.FC<OCRPreviewModalProps> = ({
     naturalHeight: documentState.imageDimensions?.naturalHeight || 0
   });
 
+  const [localFields, setLocalFields] = useState<Partial<Record<keyof DeathRecordData, OCRFieldExtraction>>>(
+    documentState.fields || {}
+  );
+  const [isCalibrating, setIsCalibrating] = useState<boolean>(false);
+  const imageElementRef = useRef<HTMLImageElement>(null);
+
   const documentContainerRef = useRef<HTMLDivElement>(null);
   const focusedBoxRef = useRef<HTMLDivElement>(null);
   const entityItemRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    setLocalFields(documentState.fields || {});
+  }, [documentState.fields]);
+
+  const handleNudge = (dx: number, dy: number) => {
+    if (!activeField || !localFields[activeField]) return;
+    const current = localFields[activeField]!;
+    const newX = Math.max(0, Math.min(95, current.bbox.x + dx));
+    const newY = Math.max(0, Math.min(95, current.bbox.y + dy));
+    const nw = imageDimensions.naturalWidth || 1200;
+    const nh = imageDimensions.naturalHeight || 1650;
+    const updated: OCRFieldExtraction = {
+      ...current,
+      bbox: {
+        ...current.bbox,
+        x: Number(newX.toFixed(2)),
+        y: Number(newY.toFixed(2)),
+        pixelX0: Math.round((newX / 100) * nw),
+        pixelY0: Math.round((newY / 100) * nh),
+        pixelX1: Math.round(((newX + current.bbox.w) / 100) * nw),
+        pixelY1: Math.round(((newY + current.bbox.h) / 100) * nh)
+      },
+      matchedAnchor: 'Ajuste Manual Calibrado'
+    };
+    const nextMap = { ...localFields, [activeField]: updated };
+    setLocalFields(nextMap);
+    if (documentState.fields) {
+      documentState.fields[activeField] = updated;
+    }
+  };
+
+  const handleImageClickToCalibrate = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isCalibrating || !activeField || !localFields[activeField] || !imageElementRef.current) return;
+    const rect = imageElementRef.current.getBoundingClientRect();
+    const clickX = ((e.clientX - rect.left) / rect.width) * 100;
+    const clickY = ((e.clientY - rect.top) / rect.height) * 100;
+    
+    const current = localFields[activeField]!;
+    const w = current.bbox.w || 15;
+    const h = current.bbox.h || 2.5;
+    const newX = Math.max(0, Math.min(100 - w, clickX - (w / 2)));
+    const newY = Math.max(0, Math.min(100 - h, clickY - (h / 2)));
+    const nw = imageDimensions.naturalWidth || 1200;
+    const nh = imageDimensions.naturalHeight || 1650;
+
+    const updated: OCRFieldExtraction = {
+      ...current,
+      bbox: {
+        x: Number(newX.toFixed(2)),
+        y: Number(newY.toFixed(2)),
+        w: current.bbox.w,
+        h: current.bbox.h,
+        pixelX0: Math.round((newX / 100) * nw),
+        pixelY0: Math.round((newY / 100) * nh),
+        pixelX1: Math.round(((newX + w) / 100) * nw),
+        pixelY1: Math.round(((newY + h) / 100) * nh)
+      },
+      matchedAnchor: 'Calibração Óptica por Clique'
+    };
+
+    const nextMap = { ...localFields, [activeField]: updated };
+    setLocalFields(nextMap);
+    if (documentState.fields) {
+      documentState.fields[activeField] = updated;
+    }
+    setIsCalibrating(false);
+  };
 
   // Sincronizar foco inicial ao abrir modal ou trocar de prop
   useEffect(() => {
@@ -160,8 +240,8 @@ export const OCRPreviewModal: React.FC<OCRPreviewModalProps> = ({
     return 'bg-rose-600 text-white';
   };
 
-  // Lista de campos estritamente obtida a partir do documento processado no momento
-  const fieldsList: OCRFieldExtraction[] = Object.values(documentState.fields || {}).filter(
+  // Lista de campos sincronizada com o estado local e calibrações dinâmicas
+  const fieldsList: OCRFieldExtraction[] = Object.values(localFields).filter(
     (item): item is OCRFieldExtraction => !!item
   );
 
@@ -171,7 +251,7 @@ export const OCRPreviewModal: React.FC<OCRPreviewModalProps> = ({
     String(f.field).toLowerCase().includes(searchFilter.toLowerCase())
   );
 
-  const activeFieldData = activeField ? documentState.fields?.[activeField] : null;
+  const activeFieldData = activeField ? localFields[activeField] : null;
   const classification = documentState.classification;
   const warningBanner = classification?.warningBanner;
 
@@ -319,9 +399,26 @@ export const OCRPreviewModal: React.FC<OCRPreviewModalProps> = ({
             ref={documentContainerRef}
             className="flex-1 overflow-auto bg-slate-950 p-4 sm:p-6 flex relative select-none scroll-smooth min-w-0 min-h-0"
           >
+            {/* Banner Flutuante de Calibração */}
+            {isCalibrating && (
+              <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 bg-amber-500 text-slate-950 px-4 py-2 rounded-full font-bold text-xs shadow-2xl flex items-center space-x-2 border-2 border-amber-300 animate-bounce">
+                <Crosshair className="w-4 h-4 text-slate-950" />
+                <span>Clique no documento exatamente sobre "{activeFieldData?.label}" para posicionar a caixa!</span>
+                <button 
+                  onClick={(e) => { e.stopPropagation(); setIsCalibrating(false); }}
+                  className="ml-2 bg-slate-950/20 hover:bg-slate-950/40 px-2 py-0.5 rounded text-[10px] cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            )}
+
             {/* 1. WRAPPER RELATIVO ESTRITO ENCAPSULANDO A IMAGEM E O OVERLAY */}
             <div 
-              className="relative m-auto shrink-0 shadow-2xl rounded-sm border border-slate-700 select-none overflow-hidden transition-all duration-150 origin-top"
+              onClick={handleImageClickToCalibrate}
+              className={`relative m-auto shrink-0 shadow-2xl rounded-sm border border-slate-700 select-none overflow-hidden transition-all duration-150 origin-top ${
+                isCalibrating ? 'cursor-crosshair ring-4 ring-amber-400' : ''
+              }`}
               style={{
                 width: `${(zoomLevel / 100) * 820}px`,
                 minWidth: `${(zoomLevel / 100) * 820}px`,
@@ -331,6 +428,7 @@ export const OCRPreviewModal: React.FC<OCRPreviewModalProps> = ({
             >
               {/* Imagem Original Carregada - onLoad captura dimensões nativas */}
               <img 
+                ref={imageElementRef}
                 src={documentState.imageUrl} 
                 alt="Documento Original Escaneado"
                 onLoad={handleImageLoad}
@@ -446,6 +544,63 @@ export const OCRPreviewModal: React.FC<OCRPreviewModalProps> = ({
                       ? `px: [${activeFieldData.bbox.pixelX0}, ${activeFieldData.bbox.pixelY0}]`
                       : `BBox: ${activeFieldData.bbox.x}%, ${activeFieldData.bbox.y}%`}
                   </span>
+                </div>
+
+                {/* Controles de Calibração e Ajuste Fino */}
+                <div className="mt-3 pt-2.5 border-t border-cyan-900/40 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-slate-300 font-semibold flex items-center space-x-1">
+                      <Move className="w-3 h-3 text-cyan-400" />
+                      <span>Ajuste da Caixa Óptica:</span>
+                    </span>
+                    <button
+                      onClick={() => setIsCalibrating(!isCalibrating)}
+                      className={`text-[10px] px-2 py-0.5 rounded font-bold border transition-all cursor-pointer ${
+                        isCalibrating 
+                          ? 'bg-amber-500 text-slate-950 border-amber-400 animate-pulse'
+                          : 'bg-cyan-950 hover:bg-cyan-900 border-cyan-700 text-cyan-300'
+                      }`}
+                      title="Ative para clicar na imagem e posicionar a caixa instantaneamente"
+                    >
+                      {isCalibrating ? 'Clique na Imagem' : 'Calibrar por Clique'}
+                    </button>
+                  </div>
+
+                  {/* Nudge Arrows */}
+                  <div className="grid grid-cols-4 gap-1 text-[10px]">
+                    <button
+                      onClick={() => handleNudge(0, -1.2)}
+                      className="p-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-slate-300 hover:text-white flex items-center justify-center space-x-1 cursor-pointer"
+                      title="Mover caixa para cima"
+                    >
+                      <ArrowUp className="w-3 h-3 text-cyan-400" />
+                      <span>Subir</span>
+                    </button>
+                    <button
+                      onClick={() => handleNudge(0, 1.2)}
+                      className="p-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-slate-300 hover:text-white flex items-center justify-center space-x-1 cursor-pointer"
+                      title="Mover caixa para baixo"
+                    >
+                      <ArrowDown className="w-3 h-3 text-cyan-400" />
+                      <span>Descer</span>
+                    </button>
+                    <button
+                      onClick={() => handleNudge(-1.5, 0)}
+                      className="p-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-slate-300 hover:text-white flex items-center justify-center space-x-1 cursor-pointer"
+                      title="Mover caixa para a esquerda"
+                    >
+                      <ArrowLeft className="w-3 h-3 text-cyan-400" />
+                      <span>Esq</span>
+                    </button>
+                    <button
+                      onClick={() => handleNudge(1.5, 0)}
+                      className="p-1 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded text-slate-300 hover:text-white flex items-center justify-center space-x-1 cursor-pointer"
+                      title="Mover caixa para a direita"
+                    >
+                      <ArrowRight className="w-3 h-3 text-cyan-400" />
+                      <span>Dir</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

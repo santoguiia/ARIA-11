@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas-pro';
-import { DeathRecordData, EscreventeUser, LicenseInfo, LicenseTier, BiometricRecord } from '../types';
+import { DeathRecordData, EscreventeUser, BiometricRecord } from '../types';
 import { requestLLMMinuta } from '../engine/llmClient';
 
 interface CertificatePreviewModalProps {
@@ -28,9 +28,7 @@ interface CertificatePreviewModalProps {
   record: DeathRecordData;
   federada?: DeathRecordData;
   currentUser?: EscreventeUser | null;
-  license?: LicenseInfo | null;
   justifications?: Record<string, string>;
-  onTriggerUpgradeAlert?: (requiredTier: LicenseTier) => void;
   biometriaRecord?: BiometricRecord | null;
 }
 
@@ -40,9 +38,7 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
   record,
   federada,
   currentUser,
-  license,
   justifications,
-  onTriggerUpgradeAlert,
   biometriaRecord
 }) => {
   const [activeTab, setActiveTab] = useState<'CERTIFICATE' | 'LLM_MINUTA'>('CERTIFICATE');
@@ -81,8 +77,6 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
           source: res.source,
           durationMs: res.durationMs
         });
-      } else if (res.error === 'UPGRADE_REQUIRED') {
-        onTriggerUpgradeAlert?.('PRO_AI');
       }
     } catch (e) {
       console.warn('Erro ao gerar minuta:', e);
@@ -344,30 +338,19 @@ export const CertificatePreviewModal: React.FC<CertificatePreviewModalProps> = (
 
               <button
                 onClick={() => {
-                  if (license && !license.canUseLocalLLM) {
-                    onTriggerUpgradeAlert?.('PRO_AI');
-                    return;
-                  }
                   setActiveTab('LLM_MINUTA');
                   if (!minutaText) {
                     handleGenerateMinutaWithAI();
                   }
                 }}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center space-x-1.5 transition-colors ${
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold flex items-center space-x-1.5 transition-colors cursor-pointer ${
                   activeTab === 'LLM_MINUTA'
                     ? 'bg-amber-600 text-white shadow-xs'
                     : 'bg-slate-800 text-amber-300 hover:bg-slate-700'
                 }`}
               >
-                {license && !license.canUseLocalLLM ? (
-                  <Lock className="w-3.5 h-3.5 text-slate-400" />
-                ) : (
-                  <Cpu className="w-3.5 h-3.5 text-amber-400" />
-                )}
-                <span>Minuta Registral com IA Local (Qwen 1.5B)</span>
-                {license && !license.canUseLocalLLM && (
-                  <span className="text-[9px] bg-slate-700 text-slate-300 px-1 rounded uppercase">Pro AI</span>
-                )}
+                <Cpu className="w-3.5 h-3.5 text-amber-400" />
+                <span>Minuta Registral (Copiloto de IA)</span>
               </button>
             </div>
 

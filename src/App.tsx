@@ -9,6 +9,8 @@ import {
   DeathRecordData, 
   OCRConfidenceMap, 
   AuditLogEntry, 
+  AuditBlock,
+  JustificationOrigin,
   FederatedBusStatus, 
   CartorioCertificate, 
   LocalFirstNodeStatus, 
@@ -20,6 +22,7 @@ import {
 } from './types';
 import { evaluateQualityGate } from './engine/rules';
 import { computeHash, validateCPF } from './engine/validators';
+import { createGenesisBlock, appendAuditBlock } from './engine/auditLedger';
 import { 
   processUploadedOCRFile, 
   createInitialOCRDocumentState
@@ -47,6 +50,7 @@ import { CertificatePreviewModal } from './components/CertificatePreviewModal';
 import { AboutModal } from './components/AboutModal';
 import { CNJReportModal } from './components/CNJReportModal';
 import { BiometricCaptureModal } from './components/BiometricCaptureModal';
+import { AcademicLabModal, ReferenceCaseItem } from './components/AcademicLabModal';
 
 export default function App() {
 
@@ -68,8 +72,9 @@ export default function App() {
   const [localNodeStatus, setLocalNodeStatus] = useState<LocalFirstNodeStatus>(INITIAL_LOCAL_FIRST_STATUS);
   const [isTestingHandshake, setIsTestingHandshake] = useState(false);
 
-  // Justifications keyed by ruleId
+  // Justifications keyed by ruleId + provenance origin
   const [justifications, setJustifications] = useState<Record<string, string>>({});
+  const [justificationsOrigins, setJustificationsOrigins] = useState<Record<string, JustificationOrigin>>({});
 
   // Google Gemini Vision OCR API connection & diagnostic status
   const [googleOcrStatus, setGoogleOcrStatus] = useState<{
@@ -125,6 +130,7 @@ export default function App() {
     setFederada(createEmptyDeathRecordData());
     setOcrDocumentState(createInitialOCRDocumentState(createEmptyDeathRecordData()).state);
     setJustifications({});
+    setJustificationsOrigins({});
     setBiometriaRecord(null);
     setFederatedStatus('IDLE');
     if (lastSearchedCpfRef.current) {
@@ -132,9 +138,32 @@ export default function App() {
     }
     appendAuditLog(
       'SCENARIO_LOADED',
-      'Nova pré-lavratura iniciada com formulários limpos (ambiente de produção sem dados prévios).'
+      'Nova pré-lavratura iniciada com formulários limpos (ambiente sem dados prévios).'
     );
     showToast('Nova lavratura em branco iniciada com formulários limpos.');
+  };
+
+  // Handler: Load a canonical synthetic reference case from the Academic PoC Lab
+  const handleLoadReferenceCase = async (refCase: ReferenceCaseItem) => {
+    setDeclaracao({ ...refCase.declaracao });
+    setOcr({ ...refCase.ocr });
+    setOcrConfidence({ ...refCase.ocrConfidence });
+    setFederada({ ...refCase.federada });
+    setJustifications({});
+    setJustificationsOrigins({});
+    setBiometriaRecord(null);
+    setFederatedStatus('VERIFICADO_ONLINE');
+    lastSearchedCpfRef.current = (refCase.declaracao.cpf || '').replace(/\D/g, '');
+
+    const syntheticDO = createInitialOCRDocumentState(refCase.ocr);
+    setOcrDocumentState(syntheticDO.state);
+    setOcrConfidence(syntheticDO.confidenceMap);
+
+    await appendAuditLog(
+      'SCENARIO_LOADED',
+      `Caso de Referência Canônico carregado (${refCase.code}): ${refCase.title} — Fac-símile sintético da D.O. gerado e Base CRC simulada carregada.`
+    );
+    showToast(`Caso '${refCase.title}' carregado com sucesso!`);
   };
 
   const handleLogin = (user: EscreventeUser) => {
@@ -201,8 +230,10 @@ export default function App() {
     };
   }, [isLoggedIn, currentUser]);
 
-  // Local Audit Logs (simulating SQLite persistent ledger with SHA-256 hash chaining)
+  // Local Audit Logs & Real Cryptographic SHA-256 Chain
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [auditBlocks, setAuditBlocks] = useState<AuditBlock[]>([]);
+  const auditBlocksRef = useRef<AuditBlock[]>([]);
 
   // Modals state
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
@@ -211,6 +242,7 @@ export default function App() {
   const [isAboutModalOpen, setIsAboutModalOpen] = useState(false);
   const [isCNJReportModalOpen, setIsCNJReportModalOpen] = useState(false);
   const [isBiometricModalOpen, setIsBiometricModalOpen] = useState(false);
+  const [isAcademicLabModalOpen, setIsAcademicLabModalOpen] = useState(false);
 
   // Biometric / Signature state captured for current lavratura
   const [biometriaRecord, setBiometriaRecord] = useState<BiometricRecord | null>(null);
@@ -277,87 +309,108 @@ export default function App() {
     return evaluateQualityGate(declaracao, ocr, ocrConfidence, federada, justifications);
   }, [declaracao, ocr, ocrConfidence, federada, justifications]);
 
-  // Append a cryptographic audit log entry
+  // Append a real SHA-256 cryptographic audit log entry
   const appendAuditLog = useCallback(async (
     action: AuditLogEntry['action'],
     resumo: string,
     extraJustifications?: Record<string, string>,
     biometricRecord?: BiometricRecord
   ) => {
+    const operadorLabel = currentUser 
+      ? `${currentUser.nome} (${currentUser.cargoLabel})`
+      : 'Guilherme Santos (Escrevente Autorizado)';
+    const matriculaLabel = currentUser?.matricula || 'ESC-8419';
+    const cartorioLabel = currentUser?.cartorio || '1º Ofício de RCPN Central';
+
+    let currentChain = auditBlocksRef.current;
+    if (currentChain.length === 0) {
+      const genesis = await createGenesisBlock();
+      currentChain = [genesis];
+    }
+
+    const activeJustifications = extraJustifications || justifications;
+    const payload = {
+      resumo,
+      justifications: activeJustifications,
+      justificationsOrigins,
+      snapshot: {
+        numeroDO: declaracao.numeroDO,
+        nomeFalecido: declaracao.nomeFalecido,
+        cpf: declaracao.cpf
+      },
+      ...(biometricRecord ? { biometriaHash: biometricRecord.sha256Hash } : {})
+    };
+
+    const { chain: nextChain, newBlock } = await appendAuditBlock(
+      currentChain,
+      action,
+      operadorLabel,
+      payload
+    );
+
+    auditBlocksRef.current = nextChain;
+    setAuditBlocks(nextChain);
+
+    const newEntry: AuditLogEntry = {
+      id: `LOG-${newBlock.index}-${Date.now()}`,
+      blockIndex: newBlock.index,
+      timestamp: new Date(newBlock.timestamp).toLocaleString('pt-BR'),
+      operador: operadorLabel,
+      matricula: matriculaLabel,
+      cartorio: cartorioLabel,
+      action,
+      resumo,
+      sha256Hash: newBlock.hash,
+      previousHash: newBlock.previousHash,
+      rulesFailingCount: {
+        impedientes: gateEvaluation.summary.impedientes,
+        alertas: gateEvaluation.summary.alertasObrigatorios,
+        informativos: gateEvaluation.summary.informativos
+      },
+      justifications: activeJustifications,
+      justificationsOrigins: { ...justificationsOrigins },
+      snapshotData: {
+        numeroDO: declaracao.numeroDO,
+        nomeFalecido: declaracao.nomeFalecido,
+        cpf: declaracao.cpf
+      },
+      biometricRecord
+    };
+
     setAuditLogs((prevLogs) => {
-      const prevHash = prevLogs.length > 0 ? prevLogs[0].sha256Hash : '0000000000000000000000000000000000000000000000000000000000000000';
-      const timestamp = new Date().toLocaleString('pt-BR');
-      const seed = `${timestamp}|${action}|${resumo}|${declaracao.numeroDO}|${declaracao.cpf}|${biometricRecord?.sha256Hash || ''}|${prevHash}`;
-      
-      // Calculate synchronous hash simulation or async
-      let pseudoHash = '';
-      for (let i = 0; i < seed.length; i++) {
-        pseudoHash = ((pseudoHash + seed.charCodeAt(i).toString(16)) + 'abcdef0123456789').slice(0, 64);
-      }
-
-      const operadorLabel = currentUser 
-        ? `${currentUser.nome} (${currentUser.cargoLabel})`
-        : 'Guilherme Santos (Escrevente Autorizado)';
-      const matriculaLabel = currentUser?.matricula || 'ESC-8419';
-      const cartorioLabel = currentUser?.cartorio || '1º Ofício de RCPN Central';
-
-      const newEntry: AuditLogEntry = {
-        id: `LOG-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-        timestamp,
-        operador: operadorLabel,
-        matricula: matriculaLabel,
-        cartorio: cartorioLabel,
-        action,
-        resumo,
-        sha256Hash: pseudoHash,
-        previousHash: prevHash,
-        rulesFailingCount: {
-          impedientes: gateEvaluation.summary.impedientes,
-          alertas: gateEvaluation.summary.alertasObrigatorios,
-          informativos: gateEvaluation.summary.informativos
-        },
-        justifications: extraJustifications || justifications,
-        snapshotData: {
-          numeroDO: declaracao.numeroDO,
-          nomeFalecido: declaracao.nomeFalecido,
-          cpf: declaracao.cpf
-        },
-        biometricRecord: biometricRecord
-      };
-
       const updated = [newEntry, ...prevLogs];
       try {
-        localStorage.setItem('ARIA_AUDIT_LEDGER', JSON.stringify(updated.slice(0, 50)));
+        localStorage.setItem('ARIA_AUDIT_LEDGER_V2', JSON.stringify(updated.slice(0, 50)));
+        localStorage.setItem('ARIA_AUDIT_BLOCKS_V2', JSON.stringify(nextChain.slice(-50)));
       } catch (e) {
         console.error('Storage quota exceeded', e);
       }
-
-      // Sincronização centralizada em nuvem (Firestore) para persistência segura
-      if (currentUser?.id) {
-        try {
-          const logDocRef = doc(db, 'audit_logs', newEntry.id);
-          setDoc(logDocRef, {
-            id: newEntry.id,
-            operadorUid: currentUser.id,
-            operadorNome: newEntry.operador,
-            action: newEntry.action,
-            resumo: newEntry.resumo.slice(0, 480),
-            sha256Hash: newEntry.sha256Hash,
-            previousHash: newEntry.previousHash,
-            timestamp: newEntry.timestamp,
-            ...(biometricRecord ? {
-              biometriaHash: biometricRecord.sha256Hash,
-              biometriaType: biometricRecord.type
-            } : {})
-          }).catch(err => console.warn('Sync audit log to Firestore:', err));
-        } catch (e) {
-          // Fallback offline
-        }
-      }
-
       return updated;
     });
-  }, [currentUser, declaracao, gateEvaluation.summary, justifications]);
+
+    if (currentUser?.id) {
+      try {
+        const logDocRef = doc(db, 'audit_logs', newEntry.id);
+        setDoc(logDocRef, {
+          id: newEntry.id,
+          operadorUid: currentUser.id,
+          operadorNome: newEntry.operador,
+          action: newEntry.action,
+          resumo: newEntry.resumo.slice(0, 480),
+          sha256Hash: newEntry.sha256Hash,
+          previousHash: newEntry.previousHash,
+          timestamp: newEntry.timestamp,
+          justificationsOrigins: newEntry.justificationsOrigins || {},
+          ...(biometricRecord ? {
+            biometriaHash: biometricRecord.sha256Hash,
+            biometriaType: biometricRecord.type
+          } : {})
+        }).catch(err => console.warn('Sync audit log to Firestore:', err));
+      } catch (e) {
+        // Fallback offline
+      }
+    }
+  }, [currentUser, declaracao, gateEvaluation.summary, justifications, justificationsOrigins]);
 
   // Handler: Attach Biometric Thumbprint / Digital Signature to the record
   const handleAttachBiometric = async (record: BiometricRecord) => {
@@ -456,18 +509,30 @@ export default function App() {
     }
   };
 
-  // Initial load from localStorage or seed
+  // Initial load of real SHA-256 chain from localStorage or genesis creation
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('ARIA_AUDIT_LEDGER');
-      if (saved) {
-        setAuditLogs(JSON.parse(saved));
-      } else {
-        appendAuditLog('SCENARIO_LOADED', 'Inicialização do sistema ARIA - Modo Produção Homologado (Protocolo Limpo)');
+    const initAuditChain = async () => {
+      try {
+        const savedLogs = localStorage.getItem('ARIA_AUDIT_LEDGER_V2');
+        const savedBlocks = localStorage.getItem('ARIA_AUDIT_BLOCKS_V2');
+        if (savedLogs && savedBlocks) {
+          const parsedBlocks: AuditBlock[] = JSON.parse(savedBlocks);
+          if (parsedBlocks.length > 0 && parsedBlocks[0].index === 0) {
+            auditBlocksRef.current = parsedBlocks;
+            setAuditBlocks(parsedBlocks);
+            setAuditLogs(JSON.parse(savedLogs));
+            return;
+          }
+        }
+      } catch (e) {
+        console.error(e);
       }
-    } catch (e) {
-      console.error(e);
-    }
+      await appendAuditLog(
+        'SISTEMA_INICIALIZADO',
+        'Inicialização da PoC Acadêmica ARIA Legal Quality Gate — Cadeia SHA-256 Real (FIPS 180-4) inicializada a partir do Bloco Gênesis.'
+      );
+    };
+    initAuditChain();
   }, []);
 
 
@@ -606,12 +671,16 @@ export default function App() {
     }
   };
 
-  // Handler: Update operator justification
-  const handleUpdateJustification = (ruleId: string, text: string) => {
-    setJustifications((prev) => {
-      const updated = { ...prev, [ruleId]: text };
-      return updated;
-    });
+  // Handler: Update operator justification and track origin (Manual vs AI Draft)
+  const handleUpdateJustification = (ruleId: string, text: string, origin: JustificationOrigin = 'MANUAL_ESCREVENTE') => {
+    setJustifications((prev) => ({
+      ...prev,
+      [ruleId]: text
+    }));
+    setJustificationsOrigins((prev) => ({
+      ...prev,
+      [ruleId]: origin
+    }));
   };
 
   // Handler: Lavrar Ato de Óbito
@@ -850,6 +919,8 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
       {/* 1. Desktop Window Titlebar */}
       <DesktopTitleBar
         onNewCleanLavratura={handleNewCleanLavratura}
+        onOpenAcademicLab={() => setIsAcademicLabModalOpen(true)}
+        onOpenAbout={() => setIsAboutModalOpen(true)}
         currentUser={currentUser}
         onLogout={handleLogout}
       />
@@ -886,6 +957,7 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
           hasPendingAlerts={gateEvaluation.hasPendingAlerts}
           canLavrar={gateEvaluation.canLavrar}
           justifications={justifications}
+          justificationsOrigins={justificationsOrigins}
           onUpdateJustification={handleUpdateJustification}
           onLavrarAto={handleLavrarAto}
           onOpenAuditModal={() => setIsAuditModalOpen(true)}
@@ -902,12 +974,12 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
         />
       </div>
 
-      {/* 4. Desktop Status Bar - Clean Production View */}
+      {/* 4. Desktop Status Bar - Explicit Scope & Architecture Notice */}
       <footer className="bg-slate-900 border-t border-slate-800 text-[11px] text-slate-400 px-3 py-1 flex items-center justify-between select-none shrink-0 z-20">
         <div className="flex items-center space-x-3">
           <div className="flex items-center space-x-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-            <span className="text-slate-300 font-medium">Quality Gate: Ativo (Lei 6.015/73)</span>
+            <span className="text-slate-300 font-medium">Motor Determinístico: 15 Regras (Lei 6.015/73)</span>
           </div>
           <span className="text-slate-600">|</span>
           <div className="flex items-center space-x-1.5">
@@ -916,15 +988,15 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
           </div>
           <span className="text-slate-600">|</span>
           <div className="flex items-center space-x-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-            <span>Base Federada: <strong className="text-emerald-300">Conectada (mTLS / SIRC)</strong></span>
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+            <span>Consulta: <strong className="text-amber-300">CRC Nacional / RFB (Simulado)</strong> • Destino Pós-Lavratura: <strong className="text-cyan-300">SIRC / INSS</strong></span>
           </div>
         </div>
 
         <div className="flex items-center space-x-3 text-slate-400">
-          <span>Trilha SHA-256: <strong className="font-mono text-slate-300">{auditLogs.length} blocos</strong></span>
+          <span>Trilha SHA-256 Real: <strong className="font-mono text-slate-300">{auditBlocks.length} blocos</strong></span>
           <span className="text-slate-600">|</span>
-          <span className="text-slate-400">Conformidade Provimento CNJ 149/2023</span>
+          <span className="text-slate-400">PoC Acadêmica INE5448 / UFSC</span>
         </div>
       </footer>
 
@@ -941,6 +1013,7 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
         isOpen={isAuditModalOpen}
         onClose={() => setIsAuditModalOpen(false)}
         logs={auditLogs}
+        auditBlocks={auditBlocks}
         onExportJSON={handleExportAuditJSON}
         onExportTXT={handleExportReportTXT}
       />
@@ -968,6 +1041,12 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
       <AboutModal
         isOpen={isAboutModalOpen}
         onClose={() => setIsAboutModalOpen(false)}
+      />
+
+      <AcademicLabModal
+        isOpen={isAcademicLabModalOpen}
+        onClose={() => setIsAcademicLabModalOpen(false)}
+        onLoadReferenceCase={handleLoadReferenceCase}
       />
 
       <CNJReportModal

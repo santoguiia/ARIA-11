@@ -151,17 +151,45 @@ export function nameSimilarity(s1: string, s2: string): number {
 }
 
 /**
- * Converte data string (YYYY-MM-DD) em objeto Date
+ * Converte data string (YYYY-MM-DD ou DD/MM/YYYY) em objeto Date,
+ * rejeitando estritamente anomalias de calendário (ex: 31/02, 29/02 em ano não bissexto).
  */
 export function parseDate(dateStr: string): Date | null {
   if (!dateStr) return null;
-  const parts = dateStr.split('-');
-  if (parts.length !== 3) return null;
-  const year = parseInt(parts[0], 10);
-  const month = parseInt(parts[1], 10) - 1;
-  const day = parseInt(parts[2], 10);
+  const trimmed = dateStr.trim();
+  let year = 0;
+  let month = 0;
+  let day = 0;
+
+  if (trimmed.includes('-')) {
+    const parts = trimmed.split('-');
+    if (parts.length !== 3) return null;
+    year = parseInt(parts[0], 10);
+    month = parseInt(parts[1], 10) - 1;
+    day = parseInt(parts[2], 10);
+  } else if (trimmed.includes('/')) {
+    const parts = trimmed.split('/');
+    if (parts.length !== 3) return null;
+    day = parseInt(parts[0], 10);
+    month = parseInt(parts[1], 10) - 1;
+    year = parseInt(parts[2], 10);
+  } else {
+    return null;
+  }
+
+  if (isNaN(year) || isNaN(month) || isNaN(day) || month < 0 || month > 11 || day < 1 || day > 31) {
+    return null;
+  }
+
   const d = new Date(year, month, day);
-  return isNaN(d.getTime()) ? null : d;
+  if (isNaN(d.getTime())) return null;
+
+  // Validação estrita de overflow de dias no mês (rejeita 31/02, 30/02, etc.)
+  if (d.getFullYear() !== year || d.getMonth() !== month || d.getDate() !== day) {
+    return null;
+  }
+
+  return d;
 }
 
 /**

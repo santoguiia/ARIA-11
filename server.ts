@@ -294,9 +294,17 @@ Regras Mandatórias de Extração:
    - NUNCA invente ou preencha valores padrão para campos que estiverem em branco ou sem assinalação (exemplo: se o Campo 12 Situação Conjugal não tiver quadrinho marcado nem texto escrito, NÃO extraia como Solteiro nem Casado; retorne "" ou não inclua o campo).
    - Para CADA campo adicionado no array "fields", forneça sua Bounding Box real [ymin, xmin, ymax, xmax] no documento em escala de 0 a 1000.
 
-3. Bounding boxes [ymin, xmin, ymax, xmax]:
-   - Coordenadas normalizadas em grade de 0 a 1000 cobrindo exatamente o texto / valor identificado.
-   - ymin = topo, xmin = esquerda, ymax = base, xmax = direita.
+3. PRECISÃO ESPACIAL ESTRITA DAS BOUNDING BOXES [ymin, xmin, ymax, xmax]:
+   - Coordenadas normalizadas em escala 0 a 1000 (onde 0 é o topo/esquerda e 1000 é a base/direita).
+   - [ymin, xmin, ymax, xmax] DEVE envolver COM EXATIDÃO O TEXTO OU QUADRÍCULO DO VALOR ESPECÍFICO DESTE CAMPO, e JAMAIS a linha de baixo ou o campo vizinho!
+   - REGRAS CRÍTICAS DE ALINHAMENTO ESPACIAL:
+     * cepResidencia (ex: "01001000"): Fica no Campo 16, no quadrículo superior direito, na MESMA LINHA HORIZONTAL de enderecoResidencia (Logradouro). NUNCA aponte para o quadrículo da linha de baixo (que é o Código 3550308 do município).
+     * municipioResidencia (ex: "São Paulo"): Fica no Campo 18, entre o Bairro e a UF de residência. Sua caixa deve envolver exclusivamente o nome da cidade escrita no Campo 18, e NUNCA o nome do hospital (Campo 21) da seção de ocorrência abaixo.
+     * estabelecimentoObito / localObito (ex: "Hospital Santa Luzia"): Fica no Campo 21 do Bloco III. Sua caixa deve cobrir exclusivamente o nome do estabelecimento no Campo 21, e NUNCA o município de ocorrência (Campo 25) abaixo.
+     * municipioObito (ex: "Goiânia"): Fica no Campo 25. Sua caixa deve cobrir o texto da cidade "Goiânia", e NUNCA o código numérico "5208707" nem a UF.
+     * dataObito (ex: "23042000"): Fica nas caixas do Campo 2, à esquerda da hora do óbito (Campo 3).
+     * horaObito (ex: "13:56"): Fica no quadrículo do Campo 3, à direita da data do óbito.
+     * naturalidadeMunicipio (ex: "Goiânia - GO"): Fica no Campo 4, no canto superior direito do Bloco I.
 
 4. Se a imagem não for uma Declaração de Óbito (ex: for Certidão de Registro Civil pós-lavratura ou RG), preencha type com 'CERTIDAO_OBITO' ou 'RG_IDENTIDADE', 'isCompatibleDO': false e explique a discrepância em 'reason'.`;
 
@@ -336,12 +344,13 @@ Regras Mandatórias de Extração:
       parsedData.fields = [];
     }
 
-    if (!parsedData.classification) {
+    if (!parsedData.classification || !parsedData.classification.type) {
       parsedData.classification = {
-        type: 'DECLARACAO_OBITO',
-        typeName: 'Declaração de Óbito (D.O. Física)',
-        confidence: 95,
-        isCompatibleDO: true
+        type: 'DESCONHECIDO',
+        typeName: 'Documento Não Classificado pelo Modelo',
+        confidence: 0,
+        isCompatibleDO: false,
+        reason: 'O modelo multimodal não pôde confirmar que a imagem corresponde a uma Declaração de Óbito oficial do Ministério da Saúde.'
       };
     }
 

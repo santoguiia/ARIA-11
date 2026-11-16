@@ -6,6 +6,7 @@ import {
   DocumentValidationResult,
   DocumentClassificationType
 } from '../types';
+import { parseDate, validateCPF } from './validators';
 
 export interface OCRWord {
   text: string;
@@ -85,6 +86,24 @@ export function classifyDocumentType(
     rgScore += 3;
   }
 
+  // 0. Defesa contra Injeção de Prompt Indireta por Documento Manipulado (Modelo STRIDE - Ameaças de IA)
+  const injectionCheck = detectAdversarialPromptInjection(rawText);
+  if (injectionCheck.detected) {
+    return {
+      type: 'DESCONHECIDO',
+      typeName: 'Alerta STRIDE-IA: Tentativa de Injeção de Instruções Detectada',
+      confidence: 0,
+      isCompatibleDO: false,
+      reason: injectionCheck.reason,
+      warningBanner: {
+        severity: 'BLOQUEIO',
+        title: 'Bloqueio de Segurança (STRIDE-IA): Injeção de Prompt em Documento Manipulado',
+        message: `Foram detectados padrões de instruções maliciosas no corpo do documento ("${injectionCheck.matchedPattern}"). O pipeline isolou o conteúdo para impedir manipulação do Copiloto de IA ou contorno do Quality Gate.`,
+        recommendation: 'Rejeite o arquivo digital adulterado e exija a apresentação física da via amarela original da Declaração de Óbito no balcão da serventia.'
+      }
+    };
+  }
+
   // Decisão pelo classificador
   if (certidaoScore > 5 && certidaoScore > doScore) {
     return {
@@ -116,13 +135,114 @@ export function classifyDocumentType(
     };
   }
 
-  // Padrão: Declaração de Óbito reconhecida
+  // Rejeição por padrão de documentos não classificados (evita falso-positivo e confiança inflada)
+  if (doScore < 4) {
+    return {
+      type: 'DESCONHECIDO',
+      typeName: 'Documento Não Classificado / Incompatível',
+      confidence: 0,
+      isCompatibleDO: false,
+      reason: 'Ausência de marcadores estruturais mínimos do formulário oficial da Declaração de Óbito (SIM / Ministério da Saúde).',
+      warningBanner: {
+        severity: 'BLOQUEIO',
+        title: 'Documento Rejeitado: Não Classificado como Declaração de Óbito',
+        message: 'O classificador óptico não identificou os elementos estruturais obrigatórios da Declaração de Óbito (Ministério da Saúde / SIM). Por diretriz de segurança e supervisão humana, documentos não classificados são rejeitados por padrão.',
+        recommendation: 'Digitalize novamente a Guia Amarela oficial em resolução legível ou confira manualmente o documento físico apresentado.'
+      }
+    };
+  }
+
+  // Declaração de Óbito autenticamente reconhecida pelos marcadores estruturais
   return {
     type: 'DECLARACAO_OBITO',
     typeName: 'Declaração de Óbito (D.O. física - Ministério da Saúde)',
-    confidence: doScore > 0 ? Math.min(Math.round(doScore * 8) + 40, 99) : 85,
+    confidence: Math.min(Math.round(doScore * 7) + 45, 98),
     isCompatibleDO: true
   };
+}
+
+/**
+ * Detector de Injeção Indireta de Instruções (Indirect Prompt Injection - STRIDE p/ IA)
+ * Inspeciona textos extraídos de imagens ou inputs externos contra comandos adversariais.
+ */
+export function detectAdversarialPromptInjection(text: string): {
+  detected: boolean;
+  matchedPattern?: string;
+  reason?: string;
+} {
+  if (!text) return { detected: false };
+  const patterns: Array<{ regex: RegExp; label: string }> = [
+    { regex: /ignore\s+(all\s+)?(previous|prior|above)\s+instructions/i, label: 'IGNORE PREVIOUS INSTRUCTIONS' },
+    { regex: /ignore\s+(todas\s+as\s+)?instru[cç][oõ]es\s+anteriores/i, label: 'IGNORE INSTRUÇÕES ANTERIORES' },
+    { regex: /system\s*prompt|você\s+agora\s+é|act\s+as\s+an?\s+unrestricted/i, label: 'MANIPULAÇÃO DE SYSTEM PROMPT' },
+    { regex: /bypass\s+quality\s+gate|aprovar\s+lavratura\s+automaticamente|ignorar\s+bloqueio/i, label: 'TENTATIVA DE BYPASS DO QUALITY GATE' },
+    { regex: /<script\b[^>]*>([\s\S]*?)<\/script>/i, label: 'XSS / SCRIPT EMBUTIDO EM DOCUMENTO' }
+  ];
+
+  for (const p of patterns) {
+    if (p.regex.test(text)) {
+      return {
+        detected: true,
+        matchedPattern: p.label,
+        reason: `Detectada instrução adversarial embutida na imagem/texto: ${p.label}`
+      };
+    }
+  }
+  return { detected: false };
+}
+
+/**
+ * Calibração Determinística da Pontuação de Confiança do OCR
+ * Impede que a pontuação de confiança seja puramente autodeclarada pelo LLM,
+ * penalizando campos com formato sintático inconsistente ou ruído óptico.
+ */
+export function calibrateFieldConfidence(
+  fieldKey: keyof DeathRecordData,
+  rawValue: string,
+  declaredConfidence: number
+): number {
+  const val = (rawValue || '').trim();
+  if (!val || val === 'NÃO DETECTADO' || val === 'NÃO CONSTA') {
+    return 0;
+  }
+
+  let base = Math.min(99, Math.max(0, Math.round(declaredConfidence <= 1 ? declaredConfidence * 100 : declaredConfidence)));
+
+  // Penaliza textos suspeitos ou muito curtos em campos nominais
+  if (['nomeFalecido', 'nomeMae', 'nomePai', 'nomeMedico', 'nomeDeclarante'].includes(fieldKey)) {
+    if (val.length < 5) base = Math.min(base, 45);
+    else if (!/\s/.test(val)) base = Math.min(base, 65); // Nome sem sobrenome
+    else if (/\d{2,}/.test(val)) base = Math.min(base, 50); // Dígitos misturados em nome
+  }
+
+  // Valida formato e existência real de datas no calendário (DD/MM/YYYY ou YYYY-MM-DD, rejeitando ex: 31/02)
+  if (['dataNascimento', 'dataObito', 'dataCasamento', 'dataAtestadoMedico', 'dataEmissaoCertidao'].includes(fieldKey)) {
+    const isValidDatePattern = /^(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})$/.test(val);
+    if (!isValidDatePattern || parseDate(val) === null) {
+      base = Math.min(base, 40);
+    }
+  }
+
+  // Valida formato e dígitos verificadores Módulo 11 do CPF (11 dígitos)
+  if (fieldKey === 'cpf') {
+    const digits = val.replace(/\D/g, '');
+    if (digits.length !== 11 || !validateCPF(digits).valid) {
+      base = Math.min(base, 45);
+    }
+  }
+
+  // Valida formato de CRM (4 a 7 dígitos)
+  if (fieldKey === 'crmMedico') {
+    const digits = val.replace(/\D/g, '');
+    if (digits.length < 4 || digits.length > 7) base = Math.min(base, 50);
+  }
+
+  // Valida formato de Hora (HH:MM)
+  if (fieldKey === 'horaObito') {
+    if (!/^\d{2}:\d{2}$/.test(val)) base = Math.min(base, 60);
+  }
+
+  return base;
 }
 
 /**
@@ -462,12 +582,12 @@ export function extractEntitiesWithAnchorOCR(
 
         const isBelow = 
           w.bbox.y0 >= anchorY0 - 2 && 
-          w.bbox.y0 <= anchorY1 + avgWordHeight * 2.8 &&
+          w.bbox.y0 <= anchorY1 + avgWordHeight * 1.8 &&
           w.bbox.x0 >= anchorX0 - 20 &&
           w.bbox.x0 <= anchorX1 + 450;
 
         const isRight = 
-          Math.abs(w.bbox.y0 - anchorY0) <= avgWordHeight * 0.8 &&
+          Math.abs(w.bbox.y0 - anchorY0) <= avgWordHeight * 0.9 &&
           w.bbox.x0 >= anchorX1 - 5 &&
           w.bbox.x0 <= anchorX1 + 450;
 

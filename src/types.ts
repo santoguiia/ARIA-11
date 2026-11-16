@@ -44,7 +44,8 @@ export interface DeathRecordData {
   nomeDeclarante: string;
   qualificacaoDeclarante: string;
 
-  // Informações da Base Federada / Registro Civil SIRC
+  // Informações da Base Federada Centralizada (CRC Nacional / ON-RCPN)
+  statusRegistro?: string;
   matricula?: string;
   cnsCartorio?: string;
   cartorioNome?: string;
@@ -214,13 +215,17 @@ export interface BiometricRecord {
   statusConformidade: 'AUTENTICADA' | 'VERIFICADA';
 }
 
+export type JustificationOrigin = 'MANUAL_ESCREVENTE' | 'RASCUNHO_IA_HOMOLOGADO' | 'RASCUNHO_IA_EDITADO_PELO_ESCREVENTE';
+
 export interface AuditLogEntry {
   id: string;
+  blockIndex?: number;
   timestamp: string;
   operador: string;
   matricula: string;
   cartorio: string;
   action: 
+    | 'SISTEMA_INICIALIZADO'
     | 'EVALUATION' 
     | 'JUSTIFICATION_SUBMITTED' 
     | 'LAVRATURA_APROVADA' 
@@ -240,6 +245,7 @@ export interface AuditLogEntry {
     informativos: number;
   };
   justifications?: Record<string, string>;
+  justificationsOrigins?: Record<string, JustificationOrigin>;
   snapshotData?: {
     numeroDO: string;
     nomeFalecido: string;
@@ -322,27 +328,32 @@ export interface LocalFirstNodeStatus {
   queuedSyncCount: number;
 }
 
-export type LicenseTier = 'BASIC' | 'PRO_AI' | 'ENTERPRISE_MTLS';
+export interface AuditBlock {
+  index: number;
+  timestamp: string;
+  action: string;
+  user: string;
+  operator?: string;
+  payload: Record<string, any>;
+  details?: Record<string, any>;
+  previousHash: string;
+  hash: string;
+  currentHash?: string;
+}
 
-export interface LicenseInfo {
+export interface AuditChainVerification {
   isValid: boolean;
-  tier: LicenseTier;
-  tierLabel: string;
-  features: string[];
-  licenseKey: string;
-  orgId: string;
-  orgName: string;
-  deviceHash: string;
-  hwidFormatted: string;
-  validUntil: string;
-  daysRemaining: number;
-  isWithinGrace: boolean;
-  syncStatus: 'SYNCED_WITH_SAAS' | 'LOCAL_OFFLINE_VERIFIED' | 'OFFLINE_GRACE_PERIOD' | 'OFFLINE_CONTINGENCY' | 'SYNCING' | 'INITIALIZING';
-  lastSyncDate: string | null;
-  canUseLocalLLM: boolean;
-  canUseFederatedMtls: boolean;
-  asymmetricAlgorithm?: string;
-  localDatabase?: string;
+  isIntegral?: boolean;
+  totalBlocks: number;
+  blockCount?: number;
+  rootHash?: string;
+  genesisHash?: string;
+  latestHash?: string;
+  brokenIndex?: number;
+  details: string;
+  verifiedAt: string;
+  timestamp?: string;
+  executionMs: number;
 }
 
 export interface LocalLLMStatus {
@@ -368,7 +379,6 @@ export interface LLMJustificationResult {
   contextSize?: number;
   inactivityTimeoutSec?: number;
   error?: string;
-  requiredTier?: LicenseTier;
   message?: string;
 }
 
@@ -378,7 +388,6 @@ export interface LLMMinutaResult {
   durationMs?: number;
   source?: string;
   error?: string;
-  requiredTier?: LicenseTier;
   message?: string;
 }
 
@@ -424,18 +433,10 @@ declare global {
         cipherSuite?: string; 
         timestamp?: string;
         error?: string;
-        requiredTier?: LicenseTier;
         message?: string;
       }>;
       getNodeStatus?: () => Promise<any>;
       onMenuAction?: (callback: (action: string, data?: any) => void) => (() => void) | void;
-
-      license?: {
-        getStatus: () => Promise<LicenseInfo>;
-        getMachineId: () => Promise<{ deviceHash: string; hwidFormatted: string }>;
-        activate: (key: string) => Promise<{ success: boolean; license?: LicenseInfo; message?: string; error?: string }>;
-        heartbeat: () => Promise<{ success: boolean; mode?: string }>;
-      };
 
       llm?: {
         processOCR: (params: {
@@ -489,6 +490,8 @@ export interface FederatedCitizen {
   numeroCertidaoCasamento?: string;
   numeroCertidaoNascimento?: string;
   statusSirc: 'ATIVO' | 'OBITO_JA_REGISTRADO' | 'CANCELADO';
+  statusRegistro?: string;
+  matricula?: string;
   
   // Dados do Registro de Óbito Federado (Certidão de Óbito)
   tipoDocumento?: string;

@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js release",
     "lint": "tsc --noEmit",
+    "test:rules": "tsx src/engine/testRules.ts",
     "electron:dev": "electron electron/main.cjs",
     "electron:build": "npm run build && electron-builder --win"
   },
