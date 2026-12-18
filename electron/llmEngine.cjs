@@ -58,8 +58,7 @@ class LocalLLMEngine {
       }
     }
 
-    // 4. Fallback para comando no PATH
-    return { path: 'llama.exe', source: 'SYSTEM_PATH' };
+    return null;
   }
 
   /**
@@ -145,11 +144,8 @@ class LocalLLMEngine {
    * (Sem auto-unload: o servidor permanece ativo durante toda a execução da aplicação)
    */
   async ensureServerRunning() {
-    // 1. Se já está respondendo ao healthcheck, está pronto
-    const healthy = await this.checkHealth(800);
-    if (healthy) {
-      return true;
-    }
+    // Não encaminhar documentos a um processo alheio já presente na porta local.
+    if (this.serverProcess && !this.isStarting) return this.checkHealth(800);
 
     // 2. Se outra chamada já estiver iniciando, aguarda a promessa corrente
     if (this.isStarting && this.startPromise) {
@@ -161,12 +157,16 @@ class LocalLLMEngine {
       const bin = this.resolveBinaryPath();
       const models = this.resolveModelPaths();
 
-      if (!models.modelExists) {
-        console.warn(`[ARIA VLM] Modelo GGUF não encontrado em: ${models.modelPath}. Operando em modo de contingência.`);
+      if (!bin || !models.modelExists) {
+        console.warn(`[ARIA VLM] Verifique llama.exe e o modelo GGUF em ${models.modelPath}. Operando em modo de contingência.`);
         this.isStarting = false;
         return false;
       }
 
+      if (await this.checkHealth(800)) {
+        this.isStarting = false;
+        return false;
+      }
       const args = [
         'serve',
         '-m', models.modelPath,
@@ -211,9 +211,12 @@ class LocalLLMEngine {
           }
         });
 
+        proc.on('error', () => {
+          if (this.serverProcess === proc) this.serverProcess = null;
+        });
         proc.on('exit', (code, sig) => {
           console.log(`[ARIA VLM] Servidor llama.exe encerrado (Code: ${code}, Sig: ${sig})`);
-          this.serverProcess = null;
+          if (this.serverProcess === proc) this.serverProcess = null;
         });
 
         // Polling para aguardar inicialização do servidor (até 25 segundos)
@@ -221,7 +224,7 @@ class LocalLLMEngine {
         while (Date.now() - startWait < 25000) {
           await new Promise((r) => setTimeout(r, 500));
           const isUp = await this.checkHealth(1000);
-          if (isUp) {
+          if (isUp && this.serverProcess === proc) {
             console.log(`[ARIA VLM] Servidor multimodal online e pronto para inferências em ${Date.now() - startWait}ms.`);
             this.isStarting = false;
             return true;
@@ -539,7 +542,7 @@ O presente assento foi processado pelo Quality Gate ARIA com conferência de int
       modelExists: models.modelExists,
       mmprojPath: models.mmprojPath,
       mmprojExists: models.mmprojExists,
-      binaryPath: bin.path,
+      binaryPath: bin?.path ?? null,
       contextSizeLimit: CONTEXT_SIZE,
       totalInferences: this.totalInferences,
       uptimeSeconds: this.startedAt ? Math.floor((Date.now() - this.startedAt) / 1000) : 0,

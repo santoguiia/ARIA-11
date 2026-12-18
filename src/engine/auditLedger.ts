@@ -13,33 +13,9 @@ import { AuditBlock, AuditChainVerification } from '../types';
  * Suporta browser moderno (Web Crypto API) e ambiente de teste/servidor Node.js
  */
 export async function computeRealSHA256(content: string): Promise<string> {
-  // 1. Web Crypto API (Browser moderno)
-  if (typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(content);
-    const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-  }
-
-  // 2. Node.js Crypto API (se em testes unitários vitest/node)
-  try {
-    const nodeCrypto = await import('crypto');
-    if (nodeCrypto && nodeCrypto.createHash) {
-      return nodeCrypto.createHash('sha256').update(content).digest('hex');
-    }
-  } catch {
-    // Ambiente sem node:crypto
-  }
-
-  // 3. Fallback de conformidade determinística para ambientes restritos
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < content.length; i++) {
-    hash ^= content.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  const hex = ('00000000' + (hash >>> 0).toString(16)).slice(-8);
-  return `${hex}a9f4c3b2e1d0876543210fedcba9876543210fedcba9876543210fedcba9${hex.slice(0, 4)}`;
+  const bytes = new TextEncoder().encode(content);
+  const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
 }
 
 /**
@@ -54,8 +30,11 @@ export function serializeBlockForHashing(
   previousHash: string
 ): string {
   // Ordena as chaves do payload para hashing determinístico
-  const canonicalPayload = JSON.stringify(payload, Object.keys(payload).sort());
-  return `${index}|${timestamp}|${action}|${user}|${canonicalPayload}|${previousHash}`;
+  return JSON.stringify([index, timestamp, action, user, payload, previousHash], (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value
+  );
 }
 
 /**
@@ -182,7 +161,7 @@ export async function verifyAuditChainIntegrity(chain: AuditBlock[]): Promise<Au
     );
     const calculatedHash = await computeRealSHA256(serialized);
 
-    if (calculatedHash !== current.hash) {
+    if (current.index !== i || calculatedHash !== current.hash) {
       return {
         isValid: false,
         brokenIndex: i,

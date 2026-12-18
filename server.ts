@@ -1,6 +1,5 @@
 import express from 'express';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
 
@@ -9,9 +8,38 @@ dotenv.config();
 const app = express();
 const PORT = 3000;
 
-// Body parser com limite estendido para suportar imagens escaneadas em alta resolução (Base64)
-app.use(express.json({ limit: '30mb' }));
-app.use(express.urlencoded({ extended: true, limit: '30mb' }));
+// Servidor da PoC reservado à própria estação. Recusar DNS rebinding e chamadas de outras páginas.
+app.disable('x-powered-by');
+const hosts = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+app.use((req, res, next) => {
+  const host = req.headers.host || '';
+  if (!hosts.has(host) || (req.headers.origin && req.headers.origin !== 'http://' + host)) {
+    return res.sendStatus(403);
+  }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  next();
+});
+
+let windowStart = Date.now();
+let requests = 0;
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'POST') {
+    if (!req.is('application/json')) return res.sendStatus(415);
+    if (Date.now() - windowStart >= 60000) {
+      windowStart = Date.now();
+      requests = 0;
+    }
+    if (++requests > 20) return res.sendStatus(429);
+  }
+  next();
+});
+app.use('/api/vision-ocr', express.json({ limit: '30mb' }));
+app.use('/api', express.json({ limit: '128kb' }));
+app.use(((err, req, res, next) => {
+  res.sendStatus(err.status === 413 ? 413 : 400);
+}) as express.ErrorRequestHandler);
 
 // Inicialização sob demanda (lazy) do cliente Gemini
 let aiClient: GoogleGenAI | null = null;
@@ -31,32 +59,13 @@ function getGeminiClient(): GoogleGenAI | null {
   return aiClient;
 }
 
-// Função utilitária para detectar o MIME type real a partir dos Magic Bytes ou prefixo Data URL
-function detectMimeType(base64Payload: string, declaredMime?: string): string {
-  // 1. Prefixo de Data URL explícito
-  const prefixMatch = base64Payload.match(/^data:([^;]+);base64,/i);
-  if (prefixMatch && prefixMatch[1]) {
-    const pMime = prefixMatch[1].toLowerCase().trim();
-    if (pMime === 'image/jpg') return 'image/jpeg';
-    return pMime;
-  }
-
-  // 2. Magic bytes binários do Base64 limpo
-  const clean = base64Payload.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '').trim();
-  if (clean.startsWith('/9j/')) return 'image/jpeg';
-  if (clean.startsWith('iVBORw0KGgo')) return 'image/png';
-  if (clean.startsWith('JVBERi0')) return 'application/pdf';
-  if (clean.startsWith('UklGR')) return 'image/webp';
-  if (clean.startsWith('R0lGO')) return 'image/gif';
-
-  // 3. Fallback declarado se contiver barra
-  if (declaredMime && declaredMime.includes('/')) {
-    const dMime = declaredMime.toLowerCase().trim();
-    if (dMime === 'image/jpg') return 'image/jpeg';
-    return dMime;
-  }
-
-  return 'image/jpeg';
+// O tipo é determinado pelos bytes do arquivo, ignorando metadados do cliente.
+function detectMimeType(data: string): string | null {
+  if (data.startsWith('/9j/')) return 'image/jpeg';
+  if (data.startsWith('iVBORw0KGgo')) return 'image/png';
+  if (data.startsWith('JVBERi0')) return 'application/pdf';
+  if (data.startsWith('UklGR') && Buffer.from(data.slice(0, 16), 'base64').toString('ascii', 8) === 'WEBP') return 'image/webp';
+  return null;
 }
 
 // 1. Função utilitária de chamada resiliente do Google Gemini (com fallback para modelos autorizados)
@@ -107,7 +116,7 @@ async function callGeminiResilient(
       if (isQuota) {
         console.info(`[Gemini Engine] Modelo ${model} atingiu cota gratuita temporária. Verificando próximo modelo...`);
       } else {
-        console.warn(`[Gemini Engine] Modelo ${model} encontrou instabilidade (${err?.status || err?.message || 'erro'}). Alternando para o próximo da cadeia...`);
+        console.warn(`[Gemini Engine] Modelo ${model} encontrou instabilidade (${Number(err?.status) || 'erro'}). Alternando para o próximo da cadeia...`);
       }
     }
   }
@@ -127,7 +136,7 @@ app.get('/api/health', (req, res) => {
 });
 
 // 3. Endpoint de Teste & Verificação de Conexão do Google OCR
-app.get('/api/ocr/verify', async (req, res) => {
+app.post('/api/ocr/verify', async (req, res) => {
   const t0 = Date.now();
   try {
     const ai = getGeminiClient();
@@ -172,7 +181,7 @@ app.get('/api/ocr/verify', async (req, res) => {
     return res.status(200).json({
       ok: false,
       latencyMs: Date.now() - t0,
-      error: err?.message || 'Falha no teste de conexão com a API do Google',
+      error: 'Falha no teste de conexão com a API do Google',
       message: 'Não foi possível validar o OCR da Google API no momento.'
     });
   }
@@ -182,18 +191,21 @@ app.get('/api/ocr/verify', async (req, res) => {
 app.post('/api/vision-ocr', async (req, res) => {
   const startTime = Date.now();
   try {
-    const { imageBase64, mimeType = 'image/jpeg', fileName = 'documento.jpg' } = req.body;
+    const { imageBase64 } = req.body;
 
-    if (!imageBase64) {
+    if (typeof imageBase64 !== 'string' || !imageBase64) {
       return res.status(400).json({ error: 'Parâmetro imageBase64 é obrigatório' });
     }
 
     // Detecção segura do MIME type a partir dos dados reais e limpeza do base64
-    const targetMime = detectMimeType(imageBase64, mimeType);
     const cleanBase64 = imageBase64
       .replace(/^data:[^;]+;base64,/i, '')
       .replace(/\s+/g, '')
       .trim();
+    const targetMime = detectMimeType(cleanBase64);
+    if (!targetMime || Buffer.from(cleanBase64, 'base64').toString('base64') !== cleanBase64) {
+      return res.status(400).json({ error: 'Arquivo inválido ou formato não suportado.' });
+    }
 
     const ai = getGeminiClient();
 
@@ -308,7 +320,7 @@ Regras Mandatórias de Extração:
 
 4. Se a imagem não for uma Declaração de Óbito (ex: for Certidão de Registro Civil pós-lavratura ou RG), preencha type com 'CERTIDAO_OBITO' ou 'RG_IDENTIDADE', 'isCompatibleDO': false e explique a discrepância em 'reason'.`;
 
-    const userPrompt = `Analise detalhadamente esta imagem de documento oficial (${fileName}), execute o OCR multimodal de alta fidelidade e retorne o JSON estruturado com classificação, todos os campos detectados e as bounding boxes normalizadas [ymin, xmin, ymax, xmax] em escala de 0 a 1000.`;
+    const userPrompt = `Analise detalhadamente esta imagem de documento oficial, execute o OCR multimodal de alta fidelidade e retorne o JSON estruturado com classificação, todos os campos detectados e as bounding boxes normalizadas [ymin, xmin, ymax, xmax] em escala de 0 a 1000.`;
 
     const contents = {
       parts: [
@@ -371,12 +383,12 @@ Regras Mandatórias de Extração:
     if (isQuotaExceeded) {
       console.info('[server] Cota temporária da Gemini Vision API atingida no Free Tier. Ativando contingência local de OCR.');
     } else {
-      console.warn('[server] Informação na visão computacional com Google Gemini API:', error?.message || error);
+      console.warn('[server] Serviço de visão indisponível.');
     }
 
     return res.status(200).json({
       fallbackToLocal: true,
-      error: error?.message || 'Erro ao processar visão computacional',
+      error: 'Erro ao processar visão computacional',
       durationMs: Date.now() - startTime,
       message: isQuotaExceeded
         ? 'Limite de requisições gratuitas atingido. Motor local de contingência de OCR ativado com sucesso.'
@@ -406,13 +418,14 @@ Redija em 1 ou 2 parágrafos formais e diretos adequados para inserção no livr
       source: `Google Gemini (${result.modelUsed})`
     });
   } catch (err: any) {
-    return res.json({ fallbackToLocal: true, error: err.message });
+    return res.json({ fallbackToLocal: true, error: 'Serviço de justificativas indisponível.' });
   }
 });
 
 // Inicialização do servidor integrado com Vite
 async function startServer() {
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env.NODE_ENV !== 'production' && !process.argv.includes('--production')) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa'
@@ -426,8 +439,8 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[ARIA] Servidor ativo em http://0.0.0.0:${PORT}`);
+  app.listen(PORT, '127.0.0.1', () => {
+    console.log(`[ARIA] Servidor ativo em http://127.0.0.1:${PORT}`);
   });
 }
 

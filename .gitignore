@@ -6,3 +6,17 @@ coverage/
 *.log
 .env*
 !.env.example
+release/
+.aria_license_secure.dat
+aria_license_secure.dat
+*.lic
+*.key
+*.pem
+!electron/license-public.pem
+*.p12
+*.pfx
+*.jks
+*service-account*.json
+*firebase-adminsdk*.json
+firebase-applet-config.json
+gitleaks*.json

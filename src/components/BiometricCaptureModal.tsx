@@ -45,6 +45,7 @@ export const BiometricCaptureModal: React.FC<BiometricCaptureModalProps> = ({
   onAttachBiometric,
   existingBiometria
 }) => {
+  const acervo = React.useRef(new Map<string, BiometricRecord[]>());
   const storageKey = `aria_bio_acervo_${declaracao.cpf ? declaracao.cpf.replace(/\D/g, '') : declaracao.numeroDO || 'current'}`;
 
   const [captureType, setCaptureType] = useState<BiometricCaptureType>('POLEGAR_DIREITO');
@@ -447,7 +448,7 @@ export const BiometricCaptureModal: React.FC<BiometricCaptureModalProps> = ({
     return labels[type] || 'Coleta Biométrica do Declarante';
   }, []);
 
-  // Save record to the declared collection and keep in localStorage
+  // Save record to the declared collection in session memory
   const saveRecordToAcervo = useCallback((record: BiometricRecord) => {
     setActiveRecord(record);
     setCapturedImage(record.imageBase64);
@@ -461,9 +462,7 @@ export const BiometricCaptureModal: React.FC<BiometricCaptureModalProps> = ({
     setSavedSignatureList(prev => {
       const filtered = prev.filter(r => r.sha256Hash !== record.sha256Hash);
       const updated = [record, ...filtered];
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(updated));
-      } catch {}
+      acervo.current.set(storageKey, updated);
       return updated;
     });
 
@@ -486,9 +485,7 @@ export const BiometricCaptureModal: React.FC<BiometricCaptureModalProps> = ({
     e.stopPropagation();
     setSavedSignatureList(prev => {
       const updated = prev.filter(r => r.id !== id);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(updated));
-      } catch {}
+      acervo.current.set(storageKey, updated);
       return updated;
     });
 
@@ -520,17 +517,11 @@ export const BiometricCaptureModal: React.FC<BiometricCaptureModalProps> = ({
     }
   }, [savedCaptures]);
 
-  // Initialize and load saved signatures from localStorage & existingBiometria
+  // Initialize and load saved signatures from memory & existingBiometria
   useEffect(() => {
     if (!isOpen) return;
 
-    let initialList: BiometricRecord[] = [];
-    try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        initialList = JSON.parse(stored);
-      }
-    } catch {}
+    const initialList = [...(acervo.current.get(storageKey) ?? [])];
 
     if (existingBiometria && !initialList.some(r => r.id === existingBiometria.id || r.sha256Hash === existingBiometria.sha256Hash)) {
       initialList.unshift(existingBiometria);

@@ -31,13 +31,12 @@ import { INITIAL_FEDERATED_BUSES, CARTORIO_CERTIFICATE, INITIAL_LOCAL_FIRST_STAT
 import { MOCK_ESCREVENTES } from './data/mockUsers';
 import { getLLMStatus } from './engine/llmClient';
 import { EMPTY_PRODUCTION_SCENARIO, createEmptyDeathRecordData, createEmptyOCRConfidence } from './data/emptyRecord';
-import { db } from './firebase/config';
+import { db, auth } from './firebase/config';
 import { doc, setDoc } from 'firebase/firestore';
 import { 
   getFederatedRecordByCpf, 
   mapCitizenToDeathRecordData, 
-  seedFederatedDataToFirestore, 
-  checkIfFederatedCollectionNeedsSeed 
+  seedFederatedDataToFirestore
 } from './services/federatedFirestoreService';
 
 import { LoginScreen } from './components/LoginScreen';
@@ -91,22 +90,8 @@ export default function App() {
   });
 
   // Active Clerk / Escrevente and Authentication State
-  const [currentUser, setCurrentUser] = useState<EscreventeUser | null>(() => {
-    const saved = localStorage.getItem('aria_logged_user');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    return null;
-  });
-
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    const saved = localStorage.getItem('aria_logged_in');
-    return saved === 'true';
-  });
+  const [currentUser, setCurrentUser] = useState<EscreventeUser | null>(null);
+  const isLoggedIn = !!currentUser;
 
   // Dark Mode Theme State
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
@@ -168,43 +153,28 @@ export default function App() {
 
   const handleLogin = (user: EscreventeUser) => {
     setCurrentUser(user);
-    setIsLoggedIn(true);
-    localStorage.setItem('aria_logged_user', JSON.stringify(user));
-    localStorage.setItem('aria_logged_in', 'true');
-    // Ensure the clerk starts in a clean production lavratura
-    handleNewCleanLavratura();
-    appendAuditLog(
-      'OPERADOR_LOGIN',
-      `Sessão iniciada: ${user.nome} (${user.matricula}) autenticado via ${
-        user.loginMethod === 'CERTIFICADO_DIGITAL' ? 'Certificado Digital ICP-Brasil' : 'Matrícula e Senha'
-      }.`
-    );
     showToast(`Bem-vindo, ${user.nome}! Sessão autenticada.`);
   };
 
-  const handleLogout = () => {
+  useEffect(() => {
+    if (!currentUser) return;
+    appendAuditLog(
+      'OPERADOR_LOGIN',
+      `Sessão iniciada: ${currentUser.nome} (${currentUser.matricula}).`
+    );
+  }, [currentUser]);
+
+  const handleLogout = async () => {
+    setCurrentUser(null);
     if (currentUser) {
-      appendAuditLog(
+      await Promise.race([appendAuditLog(
         'OPERADOR_LOGOUT',
         `Estação de trabalho bloqueada / logout efetuado por ${currentUser.nome} (${currentUser.matricula}).`
-      );
+      ), new Promise(resolve => setTimeout(resolve, 1500))]).catch(() => {});
     }
-    // LGPD Expurgo de dados de trabalho da sessão
-    setDeclaracao(createEmptyDeathRecordData());
-    setOcr(createEmptyDeathRecordData());
-    setOcrConfidence(createEmptyOCRConfidence());
-    setFederada(createEmptyDeathRecordData());
-    setJustifications({});
-    setBiometriaRecord(null);
-    setFederatedStatus('IDLE');
-    if (lastSearchedCpfRef.current) {
-      lastSearchedCpfRef.current = '';
-    }
-    setIsLoggedIn(false);
-    setCurrentUser(null);
-    localStorage.removeItem('aria_logged_in');
-    localStorage.removeItem('aria_logged_user');
-    showToast('Sessão encerrada com sucesso. Memória purgada conforme LGPD.');
+    void auth?.signOut();
+    // Reinicia também os estados dos modais, biometria e tarefas assíncronas da sessão.
+    window.location.reload();
   };
 
   // Inactivity auto-lock timer (15 minutes) for Security Compliance (LGPD & Prov. CNJ 149)
@@ -251,34 +221,6 @@ export default function App() {
   const [federatedStatus, setFederatedStatus] = useState<FederatedSearchStatus>('IDLE');
   const [isSeedingFederated, setIsSeedingFederated] = useState<boolean>(false);
 
-  // Initial Federated Collection Auto-Seed & OCR Diagnostics
-  useEffect(() => {
-    // Auto-seed transparente da coleção federated_citizens caso o banco esteja novo/vazio
-    checkIfFederatedCollectionNeedsSeed().then(async (needsSeed) => {
-      if (needsSeed) {
-        console.info('[Base Federada] Inicializando seed canônico de cidadãos no Firestore...');
-        await seedFederatedDataToFirestore();
-      }
-    }).catch(err => console.warn('Erro ao verificar seed federado:', err));
-
-    // Verificação de conectividade do Google Gemini Vision OCR
-    fetch('/api/ocr/verify')
-      .then(res => res.json())
-      .then(data => {
-        if (data.ok) {
-          setGoogleOcrStatus({
-            tested: true,
-            ok: true,
-            model: data.activeModel,
-            latencyMs: data.latencyMs,
-            message: data.message,
-            isTesting: false
-          });
-        }
-      })
-      .catch(() => {});
-  }, []);
-
   // Toast / notification
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -310,7 +252,7 @@ export default function App() {
   }, [declaracao, ocr, ocrConfidence, federada, justifications]);
 
   // Append a real SHA-256 cryptographic audit log entry
-  const appendAuditLog = useCallback(async (
+  const writeAuditEntry = useCallback(async (
     action: AuditLogEntry['action'],
     resumo: string,
     extraJustifications?: Record<string, string>,
@@ -318,8 +260,8 @@ export default function App() {
   ) => {
     const operadorLabel = currentUser 
       ? `${currentUser.nome} (${currentUser.cargoLabel})`
-      : 'Guilherme Santos (Escrevente Autorizado)';
-    const matriculaLabel = currentUser?.matricula || 'ESC-8419';
+      : 'Sistema ARIA';
+    const matriculaLabel = currentUser?.matricula || '—';
     const cartorioLabel = currentUser?.cartorio || '1º Ofício de RCPN Central';
 
     let currentChain = auditBlocksRef.current;
@@ -377,21 +319,12 @@ export default function App() {
       biometricRecord
     };
 
-    setAuditLogs((prevLogs) => {
-      const updated = [newEntry, ...prevLogs];
-      try {
-        localStorage.setItem('ARIA_AUDIT_LEDGER_V2', JSON.stringify(updated.slice(0, 50)));
-        localStorage.setItem('ARIA_AUDIT_BLOCKS_V2', JSON.stringify(nextChain.slice(-50)));
-      } catch (e) {
-        console.error('Storage quota exceeded', e);
-      }
-      return updated;
-    });
+    setAuditLogs(prevLogs => [newEntry, ...prevLogs]);
 
-    if (currentUser?.id) {
+    if (db && currentUser?.id && auth?.currentUser?.uid === currentUser.id) {
       try {
         const logDocRef = doc(db, 'audit_logs', newEntry.id);
-        setDoc(logDocRef, {
+        const sync = setDoc(logDocRef, {
           id: newEntry.id,
           operadorUid: currentUser.id,
           operadorNome: newEntry.operador,
@@ -405,12 +338,21 @@ export default function App() {
             biometriaHash: biometricRecord.sha256Hash,
             biometriaType: biometricRecord.type
           } : {})
-        }).catch(err => console.warn('Sync audit log to Firestore:', err));
+        }).catch(() => console.warn('Registro de auditoria não sincronizado.'));
+        if (action === 'OPERADOR_LOGOUT') await sync;
       } catch (e) {
         // Fallback offline
       }
     }
   }, [currentUser, declaracao, gateEvaluation.summary, justifications, justificationsOrigins]);
+
+  // Dois eventos simultâneos devem encadear hashes distintos.
+  const auditQueue = useRef(Promise.resolve());
+  const appendAuditLog = useCallback((...args: Parameters<typeof writeAuditEntry>) => {
+    const operation = auditQueue.current.then(() => writeAuditEntry(...args));
+    auditQueue.current = operation.catch(() => showToast('Falha ao registrar a auditoria desta sessão.'));
+    return operation;
+  }, [writeAuditEntry]);
 
   // Handler: Attach Biometric Thumbprint / Digital Signature to the record
   const handleAttachBiometric = async (record: BiometricRecord) => {
@@ -449,14 +391,14 @@ export default function App() {
       if (citizen) {
         setFederada(prev => mapCitizenToDeathRecordData(citizen, prev));
         setFederatedStatus('VERIFICADO_ONLINE');
-        showToast(`Base Central CRC/RFB: Cidadão '${citizen.nomeCompleto}' localizado no Firestore!`);
+        showToast(`Base simulada CRC/RFB: Cidadão '${citizen.nomeCompleto}' localizado!`);
         await appendAuditLogRef.current(
           'EVALUATION',
-          `Consulta cadastral em tempo real no Firestore (Base Federada Central): Cidadão ${citizen.nomeCompleto} (CPF ${citizen.cpf || citizen.registroTermo}) localizado com status SIRC ${citizen.statusSirc}.`
+          `Consulta cadastral (base simulada): Cidadão ${citizen.nomeCompleto} (CPF ${citizen.cpf || citizen.registroTermo}) localizado com status SIRC ${citizen.statusSirc}.`
         );
       } else {
         setFederatedStatus('NAO_ENCONTRADO');
-        showToast('CPF/Termo não localizado na Base Federada Central (Firestore).');
+        showToast('CPF/Termo não localizado na base simulada.');
       }
     } catch (err: any) {
       console.warn('Erro na consulta ao Firestore da Base Federada:', err);
@@ -509,39 +451,12 @@ export default function App() {
     }
   };
 
-  // Initial load of real SHA-256 chain from localStorage or genesis creation
-  useEffect(() => {
-    const initAuditChain = async () => {
-      try {
-        const savedLogs = localStorage.getItem('ARIA_AUDIT_LEDGER_V2');
-        const savedBlocks = localStorage.getItem('ARIA_AUDIT_BLOCKS_V2');
-        if (savedLogs && savedBlocks) {
-          const parsedBlocks: AuditBlock[] = JSON.parse(savedBlocks);
-          if (parsedBlocks.length > 0 && parsedBlocks[0].index === 0) {
-            auditBlocksRef.current = parsedBlocks;
-            setAuditBlocks(parsedBlocks);
-            setAuditLogs(JSON.parse(savedLogs));
-            return;
-          }
-        }
-      } catch (e) {
-        console.error(e);
-      }
-      await appendAuditLog(
-        'SISTEMA_INICIALIZADO',
-        'Inicialização da PoC Acadêmica ARIA Legal Quality Gate — Cadeia SHA-256 Real (FIPS 180-4) inicializada a partir do Bloco Gênesis.'
-      );
-    };
-    initAuditChain();
-  }, []);
-
-
   // Handler: Diagnostic test of Google Gemini Vision OCR API
   const handleVerifyGoogleOCR = useCallback(async () => {
     setGoogleOcrStatus(prev => ({ ...prev, isTesting: true }));
     showToast('Testando conexão com a API Google Gemini Vision OCR...');
     try {
-      const res = await fetch('/api/ocr/verify');
+      const res = await fetch('/api/ocr/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
       const data = await res.json();
       if (data.ok) {
         setGoogleOcrStatus({
@@ -697,7 +612,7 @@ export default function App() {
     );
 
     // Persistência em nuvem centralizada (Firestore)
-    if (currentUser?.id) {
+    if (db && currentUser?.id && auth?.currentUser?.uid === currentUser.id) {
       try {
         const lavraturaId = `LAV-${Date.now()}`;
         const lavRef = doc(db, 'lavraturas', lavraturaId);
@@ -805,6 +720,7 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
     let cleanupElectron: (() => void) | void;
     if (window.electronAPI?.onMenuAction) {
       cleanupElectron = window.electronAPI.onMenuAction((action: string) => {
+        if (!isLoggedIn) return;
         switch (action) {
           case 'new-clean-lavratura':
           case 'reset-scenario':
@@ -848,6 +764,7 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
 
     // 2. Atalhos de teclado no padrão desktop do Windows
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isLoggedIn) return;
       const target = e.target as HTMLElement;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
         return;
@@ -890,7 +807,7 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
       window.removeEventListener('keydown', handleKeyDown);
       if (typeof cleanupElectron === 'function') cleanupElectron();
     };
-  }, [declaracao, ocr, auditLogs, gateEvaluation, isDarkMode]);
+  }, [declaracao, ocr, auditLogs, gateEvaluation, isDarkMode, isLoggedIn]);
 
   // If not logged in, show the full clerk login screen
   if (!isLoggedIn) {
@@ -945,7 +862,7 @@ Documento gerado eletronicamente por ARIA Desktop v1.4.2 [REF-11 / INE5448].
           biometriaRecord={biometriaRecord}
           onOpenBiometricModal={() => setIsBiometricModalOpen(true)}
           federatedStatus={federatedStatus}
-          onSeedFederatedData={handleManualSeedFederated}
+          onSeedFederatedData={auth?.currentUser ? handleManualSeedFederated : undefined}
           isSeedingFederated={isSeedingFederated}
           onRefreshFederatedSearch={() => triggerFederatedLookup(declaracao.cpf)}
         />

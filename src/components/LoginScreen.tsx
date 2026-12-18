@@ -79,6 +79,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   // 1. Google Cloud / Centralized Cloud Auth (Firebase Auth + Firestore)
   const handleCloudLogin = async () => {
+    if (!db || !auth) return;
     if (lockoutSeconds > 0) return;
     if (!termoAceito) {
       setErrorMessage('É obrigatório declarar ciência e aceitar o Termo de Sigilo e Responsabilidade LGPD/CNJ.');
@@ -137,14 +138,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           updatedAt: new Date().toISOString()
         }, { merge: true });
       } catch (firestoreErr) {
-        console.warn('Registro no Firestore advertência:', firestoreErr);
+        console.warn('Perfil não sincronizado com o Firestore.');
       }
 
       setFailedAttempts(0);
       onLogin(userData);
     } catch (error: any) {
-      console.error('Erro de autenticação em nuvem:', error);
-      registerFailedAttempt(error.message || 'Falha ao autenticar com o servidor centralizado em nuvem.');
+      registerFailedAttempt('Falha ao autenticar com o servidor centralizado em nuvem.');
     } finally {
       setIsLoading(false);
     }
@@ -345,6 +345,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
             )}
 
+            {auth && db && (
+              <button type="button" onClick={handleCloudLogin} disabled={isLoading || lockoutSeconds > 0}
+                className="mb-4 w-full rounded-lg bg-indigo-700 p-2 text-xs text-white">
+                Entrar com Google e sincronizar com Firebase
+              </button>
+            )}
+
             {/* TAB 1: CERTIFICADO ICP-BRASIL (IdRC - A1, A3 Token ou Nuvem Segura) */}
             {authMethod === 'CERTIFICADO' && (
               <form onSubmit={handleSubmitCertificate} className="space-y-4">
@@ -409,7 +416,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       type={showPin ? 'text' : 'password'}
                       value={pin}
                       onChange={(e) => setPin(e.target.value)}
-                      placeholder="Digite o PIN do dispositivo criptográfico"
+                      placeholder="Use um PIN fictício de demonstração"
                       className={`w-full rounded-xl px-3 py-2 text-xs font-mono pr-10 focus:outline-none focus:ring-2 focus:ring-indigo-500 border ${
                         isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
                       }`}

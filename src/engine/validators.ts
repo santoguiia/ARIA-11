@@ -220,23 +220,4 @@ export function validateCRM(crm: string): boolean {
 /**
  * Hash simples SHA-256 no browser para encadeamento da trilha de auditoria
  */
-export async function computeHash(content: string): Promise<string> {
-  try {
-    if (typeof window !== 'undefined' && window.crypto && window.crypto.subtle) {
-      const encoder = new TextEncoder();
-      const data = encoder.encode(content);
-      const hashBuffer = await window.crypto.subtle.digest('SHA-256', data);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-    }
-  } catch (e) {
-    console.error('Crypto subtle failed, fallback to pseudo hash', e);
-  }
-  // Fallback determinístico
-  let h = 0x811c9dc5;
-  for (let i = 0; i < content.length; i++) {
-    h ^= content.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return ('00000000' + (h >>> 0).toString(16)).slice(-8) + 'e89c3a2f89b1c7d6';
-}
+export { computeRealSHA256 as computeHash } from './auditLedger';

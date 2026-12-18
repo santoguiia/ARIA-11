@@ -1,5 +1,6 @@
 import { createWorker } from 'tesseract.js';
 import * as pdfjsLib from 'pdfjs-dist';
+import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { 
   DeathRecordData, 
   OCRConfidenceMap, 
@@ -22,7 +23,7 @@ export type OCREngineMode = 'LOCAL_FAST' | 'HYBRID_VISION';
 // Set up PDF.js worker if in browser
 if (typeof window !== 'undefined') {
   try {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version || '4.0.379'}/pdf.worker.min.mjs`;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
   } catch (e) {
     console.warn('PDF.js worker initialization notice:', e);
   }

@@ -4,7 +4,7 @@
  */
 
 import { doc, getDoc, setDoc, collection, getDocs, limit, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase/config';
+import { db, auth } from '../firebase/config';
 import { FederatedCitizen, DeathRecordData } from '../types';
 import { validateCPF } from '../engine/validators';
 
@@ -328,7 +328,7 @@ export async function getFederatedRecordByCpf(rawCpf: string): Promise<Federated
 
   try {
     // 1. Busca por Doc ID direto no Firestore se houver dígitos normalizados
-    if (clean) {
+    if (db && auth?.currentUser && clean) {
       const docRef = doc(db, FEDERATED_COLLECTION, clean);
       const docSnap = await getDoc(docRef);
       if (docSnap.exists()) {
@@ -337,7 +337,7 @@ export async function getFederatedRecordByCpf(rawCpf: string): Promise<Federated
     }
 
     // 2. Busca por query se clean for um CPF de 11 dígitos
-    if (clean.length === 11) {
+    if (db && auth?.currentUser && clean.length === 11) {
       const q = query(collection(db, FEDERATED_COLLECTION), where('cleanCpf', '==', clean), limit(1));
       const qSnap = await getDocs(q);
       if (!qSnap.empty) {
@@ -345,36 +345,15 @@ export async function getFederatedRecordByCpf(rawCpf: string): Promise<Federated
       }
     }
 
-    // 3. Fallback nos registros canônicos da base federada
-    const localMatch = SEED_FEDERATED_CITIZENS.find(c => 
-      (clean && c.cleanCpf === clean) ||
-      (clean && c.registroTermo && c.registroTermo.replace(/\D/g, '') === clean) ||
-      (clean && c.matriculaObito && c.matriculaObito.replace(/\D/g, '') === clean) ||
-      (trimmed.length > 3 && c.nomeCompleto.toUpperCase().includes(trimmed))
-    );
-
-    if (localMatch) {
-      console.info(`[Base Federada] Registro '${localMatch.nomeCompleto}' recuperado via contingência canônica.`);
-      return localMatch;
-    }
-
-    return null;
-  } catch (err: any) {
-    console.warn(`[Base Federada] Erro ao consultar '${rawCpf}' no Firestore:`, err);
-    
-    // Fallback de contingência offline transparente
-    const offlineCitizen = SEED_FEDERATED_CITIZENS.find(c => 
-      (clean && c.cleanCpf === clean) ||
-      (clean && c.registroTermo && c.registroTermo.replace(/\D/g, '') === clean) ||
-      (clean && c.matriculaObito && c.matriculaObito.replace(/\D/g, '') === clean) ||
-      (trimmed.length > 3 && c.nomeCompleto.toUpperCase().includes(trimmed))
-    );
-    if (offlineCitizen) {
-      return offlineCitizen;
-    }
-
-    throw err;
+  } catch {
+    console.warn('[Base Federada] Consulta indisponível. Usando apenas dados sintéticos locais.');
   }
+  return SEED_FEDERATED_CITIZENS.find(c =>
+    (clean && c.cleanCpf === clean) ||
+    (clean && c.registroTermo && c.registroTermo.replace(/\D/g, '') === clean) ||
+    (clean && c.matriculaObito && c.matriculaObito.replace(/\D/g, '') === clean) ||
+    (trimmed.length > 3 && c.nomeCompleto.toUpperCase().includes(trimmed))
+  ) ?? null;
 }
 
 /**
@@ -496,6 +475,9 @@ export function mapCitizenToDeathRecordData(
  * Executa o seed dos dados canônicos no Google Cloud Firestore
  */
 export async function seedFederatedDataToFirestore(): Promise<{ count: number; message: string }> {
+  if (!db || !auth?.currentUser || !(await auth.currentUser.getIdTokenResult()).claims.ariaSeeder) {
+    return { count: 0, message: 'Carga restrita a administradores autorizados.' };
+  }
   let count = 0;
   for (const citizen of SEED_FEDERATED_CITIZENS) {
     try {
@@ -518,7 +500,7 @@ export async function seedFederatedDataToFirestore(): Promise<{ count: number; m
         }
       }
     } catch (err: any) {
-      console.warn(`Erro ao persistir seed do CPF ${citizen.cleanCpf}:`, err);
+      throw new Error('Erro na carga do catálogo sintético.');
     }
   }
 
@@ -526,18 +508,4 @@ export async function seedFederatedDataToFirestore(): Promise<{ count: number; m
     count,
     message: `${count} registros de cidadãos foram sincronizados com sucesso na coleção '${FEDERATED_COLLECTION}' do Firestore.`
   };
-}
-
-/**
- * Verifica se a coleção federated_citizens necessita de carga inicial automática
- */
-export async function checkIfFederatedCollectionNeedsSeed(): Promise<boolean> {
-  try {
-    const q = query(collection(db, FEDERATED_COLLECTION), limit(1));
-    const snap = await getDocs(q);
-    return snap.empty;
-  } catch (err) {
-    console.warn('[Base Federada] Verificação de seed retornou aviso:', err);
-    return false;
-  }
 }

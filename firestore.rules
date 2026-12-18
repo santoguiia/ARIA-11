@@ -61,7 +61,7 @@ service cloud.firestore {
         && isValidId(logId)
         && request.resource.data.operadorUid == request.auth.uid
         && request.resource.data.sha256Hash is string
-        && request.resource.data.sha256Hash.size() <= 100
+        && request.resource.data.sha256Hash.matches('^[0-9a-f]{64}$')
         && request.resource.data.resumo is string
         && request.resource.data.resumo.size() <= 500;
       allow update, delete: if false;
@@ -69,9 +69,9 @@ service cloud.firestore {
 
     // Base Federada Centralizada de Cidadãos (CRC / RFB / SIRC)
     match /federated_citizens/{cleanCpf} {
-      allow get: if true;
-      allow list: if true;
-      allow create, update: if isValidId(cleanCpf)
+      allow get, list: if isSignedIn() && request.auth.token.ariaReader == true;
+      allow create, update: if isSignedIn() && request.auth.token.ariaSeeder == true
+        && isValidId(cleanCpf)
         && request.resource.data.cleanCpf is string
         && request.resource.data.cleanCpf.size() <= 20
         && request.resource.data.nomeCompleto is string

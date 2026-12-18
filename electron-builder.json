@@ -7,28 +7,47 @@
   },
   "files": [
     "dist/**/*",
-    "electron/**/*",
+    "!dist/**/*.map",
+    "!node_modules/!(node-machine-id)/**/*",
+    "electron/main.cjs",
+    "electron/preload.cjs",
+    "electron/licenseManager.cjs",
+    "electron/license-public.pem",
+    "electron/llmEngine.cjs",
     "package.json"
   ],
   "extraResources": [
     {
       "from": "resources/models",
-      "to": "models"
+      "to": "models",
+      "filter": [
+        "*.gguf",
+        "model-info.json"
+      ]
+    },
+    {
+      "from": "resources/bin",
+      "to": "bin",
+      "filter": [
+        "llama.exe",
+        "*.dll"
+      ]
     }
   ],
   "asar": true,
-  "asarUnpack": [
-    "**/node_modules/node-llama-cpp/**/*"
-  ],
   "win": {
     "target": [
       {
         "target": "nsis",
-        "arch": ["x64"]
+        "arch": [
+          "x64"
+        ]
       },
       {
         "target": "portable",
-        "arch": ["x64"]
+        "arch": [
+          "x64"
+        ]
       }
     ],
     "requestedExecutionLevel": "asInvoker"

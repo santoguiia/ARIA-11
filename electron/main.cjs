@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Menu, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { LocalLLMEngine } = require('./llmEngine.cjs');
@@ -13,6 +13,43 @@ const { LicenseManager } = require('./licenseManager.cjs');
 let mainWindow;
 let llmEngine;
 let licenseManager;
+let trustedUrl;
+
+function handleIPC(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents ||
+        event.senderFrame !== mainWindow.webContents.mainFrame || event.senderFrame.url !== trustedUrl) {
+      throw new Error('Origem IPC inválida.');
+    }
+    return handler(event, ...args);
+  });
+}
+
+async function manageLicense(win) {
+  const status = licenseManager.getStatus();
+  const validity = status.isValid
+    ? (status.isWithinGrace ? 'Em carência desde ' : 'Válida até ') + new Date(status.validUntil).toLocaleString('pt-BR')
+    : 'Sem licença válida. Apenas as funções básicas estão disponíveis.';
+  const { response } = await dialog.showMessageBox(win, {
+    title: 'Licença do ARIA Desktop', message: status.tierLabel,
+    detail: validity + '\n\nPara solicitar uma licença, copie o identificador completo desta estação e envie-o ao emissor autorizado.',
+    buttons: ['Copiar identificador', 'Importar licença…', 'Fechar'], cancelId: 2
+  });
+  if (response === 0) clipboard.writeText(status.deviceHash);
+  if (response !== 1) return;
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    properties: ['openFile'], filters: [{ name: 'Licença ARIA', extensions: ['lic'] }]
+  });
+  if (canceled) return;
+  try {
+    const stat = fs.statSync(filePaths[0]);
+    if (!stat.isFile() || stat.size > 4096) throw new Error();
+    const result = licenseManager.activateLicenseKey(fs.readFileSync(filePaths[0], 'utf8'));
+    await dialog.showMessageBox(win, { type: result.success ? 'info' : 'warning', message: result.message });
+  } catch {
+    dialog.showErrorBox('Licença', 'Não foi possível ler a licença selecionada.');
+  }
+}
 
 /**
  * Constrói o Menu de Aplicação Nativo do Windows.
@@ -120,9 +157,9 @@ function buildApplicationMenu(win) {
       label: '&Licença',
       submenu: [
         {
-          label: 'Gerenciar Licença SaaS Local-First...',
+          label: 'Gerenciar licença...',
           accelerator: 'CmdOrCtrl+K',
-          click: () => win && win.webContents.send('menu-action', 'open-license')
+          click: () => manageLicense(win)
         }
       ]
     },
@@ -182,8 +219,8 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, 'preload.cjs'),
-      sandbox: false,
-      webSecurity: false // Impede bloqueio de CORS em módulos ES locais sob o protocolo file:// no Windows
+      sandbox: true,
+      webSecurity: true
     }
   };
 
@@ -198,49 +235,22 @@ function createWindow() {
   Menu.setApplicationMenu(appMenu);
 
   const distHtmlPath = path.join(__dirname, '../dist/index.html');
-  const hasDist = fs.existsSync(distHtmlPath);
+  const contents = mainWindow.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', event => event.preventDefault());
+  contents.on('will-redirect', event => event.preventDefault());
 
-  // Estratégia de Execução Local-First Desktop:
-  if (process.env.ELECTRON_START_URL) {
-    mainWindow.loadURL(process.env.ELECTRON_START_URL);
-  } else if (hasDist) {
-    mainWindow.loadFile(distHtmlPath);
-  } else {
-    mainWindow.loadURL('http://localhost:3000').catch((err) => {
-      console.warn('Dev server http://localhost:3000 não acessível:', err.message);
-      const fallbackHtml = `
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta charset="utf-8">
-          <title>ARIA Desktop - Inicialização</title>
-          <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #020617; color: #f8fafc; padding: 40px; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 80vh; text-align: center; }
-            h1 { font-size: 22px; color: #38bdf8; margin-bottom: 12px; }
-            p { font-size: 14px; color: #94a3b8; max-width: 580px; line-height: 1.6; }
-            code { background: #1e293b; padding: 3px 8px; border-radius: 4px; color: #f59e0b; font-family: monospace; font-size: 13px; }
-            .btn { margin-top: 24px; padding: 10px 20px; background: #0284c7; color: white; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; }
-            .btn:hover { background: #0369a1; }
-          </style>
-        </head>
-        <body>
-          <h1>ARIA Desktop - Compilação Local Necessária</h1>
-          <p>Os arquivos estáticos de produção não foram localizados em <code>dist/index.html</code> e o servidor de desenvolvimento não está ativo na porta 3000.</p>
-          <p>Para executar no Windows, execute no terminal:</p>
-          <p><code>npm run build</code> e em seguida <code>npm run electron:dev</code></p>
-          <button class="btn" onclick="location.reload()">Tentar Novamente</button>
-        </body>
-        </html>
-      `;
-      mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(fallbackHtml)}`);
-    });
+  const devUrl = !app.isPackaged && process.env.ELECTRON_START_URL;
+  if (devUrl && !['http://localhost:3000', 'http://127.0.0.1:3000'].includes(devUrl.replace(/\/$/, ''))) {
+    throw new Error('URL de desenvolvimento inválida.');
   }
-
-  mainWindow.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL) => {
-    console.warn(`ARIA: Falha ao carregar ${validatedURL} [${errorCode}: ${errorDescription}]`);
-    if (fs.existsSync(distHtmlPath) && !validatedURL.includes('index.html')) {
-      mainWindow.loadFile(distHtmlPath);
-    }
+  if (devUrl || (!app.isPackaged && !fs.existsSync(distHtmlPath))) {
+    trustedUrl = new URL(devUrl || 'http://127.0.0.1:3000').href;
+  } else {
+    trustedUrl = require('node:url').pathToFileURL(distHtmlPath).href;
+  }
+  mainWindow.loadURL(trustedUrl).catch(() => {
+    dialog.showErrorBox('ARIA Desktop', 'Falha ao carregar o aplicativo. Confira a instalação ou execute npm run build.');
   });
 
   // F12 para DevTools
@@ -264,10 +274,6 @@ app.whenReady().then(() => {
 
   // 2. Motor de LLM/VLM Multimodal (Qwen2-VL com mmproj via llama.exe)
   llmEngine = new LocalLLMEngine(app);
-  llmEngine.ensureServerRunning().catch((err) => {
-    console.warn('[ARIA LLM] Aviso na inicialização do servidor:', err.message);
-  });
-
   createWindow();
 });
 
@@ -275,12 +281,12 @@ app.whenReady().then(() => {
 // IPC Handlers: Licenciamento SaaS & Feature Flags
 // ==========================================
 
-ipcMain.handle('license:get-status', async () => {
+handleIPC('license:get-status', async () => {
   if (!licenseManager) return { isValid: false, tier: 'BASIC' };
   return licenseManager.getStatus();
 });
 
-ipcMain.handle('license:get-machine-id', async () => {
+handleIPC('license:get-machine-id', async () => {
   if (!licenseManager) return { deviceHash: 'UNKNOWN', hwidFormatted: 'HWID-UNKNOWN' };
   return {
     deviceHash: licenseManager.deviceHash,
@@ -288,12 +294,12 @@ ipcMain.handle('license:get-machine-id', async () => {
   };
 });
 
-ipcMain.handle('license:activate', async (event, licenseKey) => {
+handleIPC('license:activate', async (event, licenseKey) => {
   if (!licenseManager) return { success: false, message: 'Gerenciador de licenças inativo.' };
   return licenseManager.activateLicenseKey(licenseKey);
 });
 
-ipcMain.handle('license:heartbeat', async () => {
+handleIPC('license:heartbeat', async () => {
   if (!licenseManager) return { success: false };
   return licenseManager.executeHeartbeat();
 });
@@ -302,7 +308,7 @@ ipcMain.handle('license:heartbeat', async () => {
 // IPC Handlers: LLM Local On-Device (Qwen2.5-1.5B)
 // ==========================================
 
-ipcMain.handle('llm:generate-justification', async (event, params) => {
+handleIPC('llm:generate-justification', async (event, params) => {
   // Verificação estrita de Feature Flag de Licenciamento
   if (!licenseManager || !licenseManager.canUseLocalLLM()) {
     return {
@@ -320,7 +326,7 @@ ipcMain.handle('llm:generate-justification', async (event, params) => {
   return await llmEngine.generateJustification(params);
 });
 
-ipcMain.handle('llm:draft-minuta', async (event, params) => {
+handleIPC('llm:draft-minuta', async (event, params) => {
   // Verificação estrita de Feature Flag de Licenciamento
   if (!licenseManager || !licenseManager.canUseLocalLLM()) {
     return {
@@ -338,12 +344,15 @@ ipcMain.handle('llm:draft-minuta', async (event, params) => {
   return await llmEngine.draftMinuta(params);
 });
 
-ipcMain.handle('llm:get-status', async () => {
+handleIPC('llm:get-status', async () => {
   if (!llmEngine) return { isLoaded: false };
   return llmEngine.getStatus();
 });
 
-ipcMain.handle('llm:process-ocr', async (event, params) => {
+handleIPC('llm:process-ocr', async (event, params) => {
+  if (!licenseManager?.canUseLocalLLM()) {
+    return { success: false, error: 'UPGRADE_REQUIRED', requiredTier: 'PRO_AI' };
+  }
   if (!llmEngine) {
     return { success: false, message: 'Motor multimodal LLM não inicializado.' };
   }
@@ -354,7 +363,7 @@ ipcMain.handle('llm:process-ocr', async (event, params) => {
   }
 });
 
-ipcMain.handle('llm:unload', async () => {
+handleIPC('llm:unload', async () => {
   if (!llmEngine) return { success: false };
   await llmEngine.shutdown();
   return { success: true };
@@ -364,7 +373,7 @@ ipcMain.handle('llm:unload', async () => {
 // IPC Handlers: Barramentos Federados & mTLS
 // ==========================================
 
-ipcMain.handle('test-mtls-handshake', async (event, busId) => {
+handleIPC('test-mtls-handshake', async (event, busId) => {
   // Verificação de Feature Flag Enterprise
   if (!licenseManager || !licenseManager.canUseFederatedMtls()) {
     return {
@@ -393,7 +402,7 @@ ipcMain.handle('test-mtls-handshake', async (event, busId) => {
 // IPC Handlers: Auditoria e Laudo Técnico
 // ==========================================
 
-ipcMain.handle('save-audit-log', async (event, logData) => {
+handleIPC('save-audit-log', async (event, logData) => {
   const { filePath } = await dialog.showSaveDialog(mainWindow, {
     title: 'Exportar Trilha de Auditoria ARIA',
     defaultPath: `ARIA_Auditoria_${Date.now()}.json`,
@@ -407,7 +416,7 @@ ipcMain.handle('save-audit-log', async (event, logData) => {
   return { success: false };
 });
 
-ipcMain.handle('save-report-txt', async (event, textContent) => {
+handleIPC('save-report-txt', async (event, textContent) => {
   const { filePath } = await dialog.showSaveDialog(mainWindow, {
     title: 'Exportar Laudo Técnico de Quality Gate',
     defaultPath: `ARIA_Laudo_Conformidade_${Date.now()}.txt`,
@@ -421,7 +430,7 @@ ipcMain.handle('save-report-txt', async (event, textContent) => {
   return { success: false };
 });
 
-ipcMain.handle('get-node-status', async () => {
+handleIPC('get-node-status', async () => {
   const licStatus = licenseManager ? licenseManager.getStatus() : null;
   const llmStatus = llmEngine ? llmEngine.getStatus() : null;
 
@@ -431,7 +440,7 @@ ipcMain.handle('get-node-status', async () => {
     arch: process.arch,
     nodeVersion: process.version,
     localFirstEngine: 'OPA / Rego Determinístico (Local Edge)',
-    localDb: 'SQLite On-Premise Encrypted (AES-256-GCM)',
+    localDb: 'Licença em arquivo AES-256-GCM',
     ledger: 'SHA-256 Encadeado Local',
     license: licStatus,
     llm: llmStatus
