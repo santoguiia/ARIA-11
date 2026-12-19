@@ -35,7 +35,7 @@ async function manageLicense(win) {
     detail: validity + '\n\nPara solicitar uma licença, copie o identificador completo desta estação e envie-o ao emissor autorizado.',
     buttons: ['Copiar identificador', 'Importar licença…', 'Fechar'], cancelId: 2
   });
-  if (response === 0) clipboard.writeText(status.deviceHash);
+  if (response === 0) clipboard.writeText(licenseManager.deviceHash);
   if (response !== 1) return;
   const { canceled, filePaths } = await dialog.showOpenDialog(win, {
     properties: ['openFile'], filters: [{ name: 'Licença ARIA', extensions: ['lic'] }]
@@ -278,33 +278,6 @@ app.whenReady().then(() => {
 });
 
 // ==========================================
-// IPC Handlers: Licenciamento SaaS & Feature Flags
-// ==========================================
-
-handleIPC('license:get-status', async () => {
-  if (!licenseManager) return { isValid: false, tier: 'BASIC' };
-  return licenseManager.getStatus();
-});
-
-handleIPC('license:get-machine-id', async () => {
-  if (!licenseManager) return { deviceHash: 'UNKNOWN', hwidFormatted: 'HWID-UNKNOWN' };
-  return {
-    deviceHash: licenseManager.deviceHash,
-    hwidFormatted: licenseManager.hwidFormatted
-  };
-});
-
-handleIPC('license:activate', async (event, licenseKey) => {
-  if (!licenseManager) return { success: false, message: 'Gerenciador de licenças inativo.' };
-  return licenseManager.activateLicenseKey(licenseKey);
-});
-
-handleIPC('license:heartbeat', async () => {
-  if (!licenseManager) return { success: false };
-  return licenseManager.executeHeartbeat();
-});
-
-// ==========================================
 // IPC Handlers: LLM Local On-Device (Qwen2.5-1.5B)
 // ==========================================
 
@@ -428,23 +401,6 @@ handleIPC('save-report-txt', async (event, textContent) => {
     return { success: true, path: filePath };
   }
   return { success: false };
-});
-
-handleIPC('get-node-status', async () => {
-  const licStatus = licenseManager ? licenseManager.getStatus() : null;
-  const llmStatus = llmEngine ? llmEngine.getStatus() : null;
-
-  return {
-    isDesktop: true,
-    platform: process.platform,
-    arch: process.arch,
-    nodeVersion: process.version,
-    localFirstEngine: 'OPA / Rego Determinístico (Local Edge)',
-    localDb: 'Licença em arquivo AES-256-GCM',
-    ledger: 'SHA-256 Encadeado Local',
-    license: licStatus,
-    llm: llmStatus
-  };
 });
 
 app.on('before-quit', () => {

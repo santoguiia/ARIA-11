@@ -6,8 +6,8 @@
     "output": "release"
   },
   "files": [
-    "dist/**/*",
-    "!dist/**/*.map",
+    "dist/index.html",
+    "dist/assets/**/*.{js,mjs,css,png,jpg,svg,webp,woff,woff2,wasm}",
     "!node_modules/!(node-machine-id)/**/*",
     "electron/main.cjs",
     "electron/preload.cjs",

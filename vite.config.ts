@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 export default defineConfig(({ mode }) => {
   return {
     base: './',
+    // Empacotar apenas recursos importados pela aplicação.
+    publicDir: false,
     envPrefix: mode === 'desktop' ? [] : 'VITE_',
     plugins: [react(), tailwindcss()],
     resolve: {
@@ -15,7 +17,15 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      fs: { deny: ['.env', '.env.*', '*.{crt,pem,key,lic,dat}', '**/.git/**', '**/issuer/**', '**/build/**'] },
+      fs: {
+        strict: true,
+        allow: [__dirname],
+        deny: [
+          '.env', '.env.*', '*.{crt,pem,key,lic,dat}', '**/.git/**', '**/build/**',
+          '**/issuer/**', '**/SEGURANCA.md', '**/ARIA-Administracao*', '**/ARIA-Administracao*/**',
+          '**/Verificacao-ARIA*.md', '**/autorizacao*.json'
+        ],
+      },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modifyâfile watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

@@ -68,7 +68,6 @@ class LicenseManager {
   constructor(appInstance) {
     this.app = appInstance;
     this.deviceHash = this.computeMachineFingerprint();
-    this.hwidFormatted = this.formatHwid(this.deviceHash);
     this.storagePath = this.resolveStoragePath();
     this.token = null;
   }
@@ -116,11 +115,6 @@ class LicenseManager {
     return crypto.createHash('sha256').update(payload).digest('hex');
   }
 
-  formatHwid(hash) {
-    const clean = hash.toUpperCase();
-    return `HWID-${clean.substring(0, 4)}-${clean.substring(4, 8)}-${clean.substring(8, 12)}-${clean.substring(12, 16)}`;
-  }
-
   resolveStoragePath() {
     if (this.app && this.app.getPath) {
       try {
@@ -148,8 +142,7 @@ class LicenseManager {
       
       const plaintext = JSON.stringify({
         ...data,
-        persistedAt: new Date().toISOString(),
-        deviceHash: this.deviceHash
+        persistedAt: new Date().toISOString()
       });
 
       let encrypted = cipher.update(plaintext, 'utf8', 'hex');
@@ -162,7 +155,15 @@ class LicenseManager {
         data: encrypted
       });
 
-      fs.writeFileSync(this.storagePath, payload, { mode: 0o600 });
+      // Uma falha na gravação não deve destruir a licença anterior.
+      const temporary = this.storagePath + '.' + crypto.randomUUID() + '.tmp';
+      try {
+        fs.writeFileSync(temporary, payload, { mode: 0o600, flag: 'wx' });
+        fs.renameSync(temporary, this.storagePath);
+      } catch (error) {
+        fs.rmSync(temporary, { force: true });
+        throw error;
+      }
       return true;
     } catch (err) {
       console.warn('[ARIA LICENSE] Erro ao salvar store seguro:', err.message);
@@ -172,11 +173,12 @@ class LicenseManager {
 
   loadSecureStore() {
     try {
-      if (!fs.existsSync(this.storagePath)) {
-        return null;
-      }
+      if (!fs.existsSync(this.storagePath)) return null;
+      const stat = fs.lstatSync(this.storagePath);
+      if (!stat.isFile() || stat.size > 16384) return null;
       const raw = fs.readFileSync(this.storagePath, 'utf-8');
       const envelope = JSON.parse(raw);
+      if (!/^[a-f0-9]{24}$/.test(envelope.iv) || !/^[a-f0-9]{32}$/.test(envelope.tag)) return null;
       const key = this.getEncryptionKey();
       const decipher = crypto.createDecipheriv(
         'aes-256-gcm', 
@@ -249,13 +251,7 @@ class LicenseManager {
       return { success: false, message: 'Falha ao salvar a licença neste dispositivo.' };
     }
     this.token = token;
-    return { success: true, license: this.getStatus(), message: 'Licença ativada nesta estação.' };
-  }
-
-  // A verificação periódica nunca prorroga a validade de uma licença.
-  executeHeartbeat() {
-    const status = this.getStatus();
-    return { success: status.isValid, mode: status.syncStatus };
+    return { success: true, message: 'Licença ativada nesta estação.' };
   }
 
   hasFeature(featureCode) {
@@ -281,11 +277,6 @@ class LicenseManager {
       tier,
       tierLabel: tierConfig.label,
       features: [...tierConfig.features],
-      licenseKey: payload?.license_key ?? null,
-      orgId: payload?.org_id ?? null,
-      orgName: payload?.org_name ?? null,
-      deviceHash: this.deviceHash,
-      hwidFormatted: this.hwidFormatted,
       validUntil: payload?.valid_until ?? null,
       daysRemaining: result.daysRemaining ?? 0,
       isWithinGrace: !!result.isWithinGrace,

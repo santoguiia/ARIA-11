@@ -20,3 +20,11 @@ aria_license_secure.dat
 *firebase-adminsdk*.json
 firebase-applet-config.json
 gitleaks*.json
+
+# Administração e dados do operador
+SEGURANCA.md
+issuer/
+ARIA-Administracao*/
+ARIA-Administracao*.zip
+Verificacao-ARIA*.md
+autorizacao*.json

@@ -435,7 +435,6 @@ declare global {
         error?: string;
         message?: string;
       }>;
-      getNodeStatus?: () => Promise<any>;
       onMenuAction?: (callback: (action: string, data?: any) => void) => (() => void) | void;
 
       llm?: {
